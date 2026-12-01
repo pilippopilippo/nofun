@@ -8,6 +8,7 @@
 //
 
 import { xf } from '../functions.js';
+import { intervalStarts, workoutPosition } from './workout-graph.js';
 
 const MODE_ERG = 'erg';
 const MODE_SLOPE = 'slope';
@@ -79,6 +80,7 @@ const TEMPLATE = `
                     <p class="nf-hero-label" data-v="target-label">Target</p>
                     <p class="nf-hero-target-value" data-v="target">–</p>
                     <p class="nf-hero-label" data-v="target-note"></p>
+                    <button type="button" class="nf-hero-label nf-follow" data-action="follow" data-v="follow" hidden></button>
                 </div>
             </div>
             <div class="nf-band" data-v="band" hidden>
@@ -109,7 +111,7 @@ const TEMPLATE = `
         </div>
     </section>
     <div class="nf-hero-foot">
-        <p class="nf-more">Elapsed <strong data-v="elapsed">0:00</strong><span><span class="nf-more-label">Speed </span><strong data-v="speed">–</strong> km/h</span><span><span class="nf-more-label">Distance </span><strong data-v="distance">–</strong> km</span><span><span class="nf-more-label">Energy </span><strong data-v="kcal">–</strong> kcal</span></p>
+        <p class="nf-more"><span class="nf-time">Elapsed <strong data-v="elapsed">0:00</strong></span><span class="nf-time" data-v="left-line" hidden>Left <strong data-v="workout-left">–</strong></span><span class="nf-more-sd"><span class="nf-more-label">Speed </span><strong data-v="speed">–</strong> km/h</span><span class="nf-more-sd"><span class="nf-more-label">Distance </span><strong data-v="distance">–</strong> km</span><span><span class="nf-more-label">Energy </span><strong data-v="kcal">–</strong> kcal</span></p>
         <p class="nf-upnext" data-v="next-line" hidden>Up next <strong data-v="next"></strong></p>
         <div class="nf-steps-nav">
             <button type="button" class="nf-btn" data-action="back" aria-label="Back to the start of the previous interval"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 3v12M15 3L7 9l8 6z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"></path></svg><span class="nf-btn-text">Previous</span></button>
@@ -127,6 +129,7 @@ class NofunRideHero extends HTMLElement {
             power: 0, target: 0, mode: MODE_ERG, slope: 0, resistance: 0, range: null, ftp: 0,
             workout: null, intervalIndex: 0, lapTime: NaN,
             power1s: 0, watchStatus: 'stopped', lapSamples: [],
+            own: 0, hold: false, workoutTarget: 0, workoutStatus: 'stopped',
         };
         const on = (event, key, after) => xf.sub(event, (value) => { this.s[key] = value; after.call(this); }, signal);
         on('db:power3s', 'power', this.drawPower);
@@ -135,6 +138,11 @@ class NofunRideHero extends HTMLElement {
         on('db:slopeTarget', 'slope', this.drawTarget);
         on('db:resistanceTarget', 'resistance', this.drawTarget);
         on('nofun:power-range', 'range', this.drawTarget);
+        // the rider's own target (-/+ until the next interval), Hold, and what the workout asks
+        on('db:powerOverride', 'own', this.drawTarget);
+        on('db:lock', 'hold', this.drawTarget);
+        on('db:workoutPowerTarget', 'workoutTarget', this.drawTarget);
+        on('db:workoutStatus', 'workoutStatus', this.drawLeft);
         on('db:ftp', 'ftp', this.drawNext);
         on('db:workout', 'workout', this.drawNext);
         on('db:intervalIndex', 'intervalIndex', this.drawNext);
@@ -144,7 +152,7 @@ class NofunRideHero extends HTMLElement {
         // normalized power of this interval: one sample a second while the timer runs, a new
         // interval (or a lap) starts again, like the interval average
         xf.sub('db:power1s', (v) => { this.s.power1s = v; }, signal);
-        xf.sub('db:watchStatus', (v) => { this.s.watchStatus = v; }, signal);
+        xf.sub('db:watchStatus', (v) => { this.s.watchStatus = v; this.drawLeft(); }, signal);
         xf.sub('watch:lap', () => { this.s.lapSamples = []; this.drawNp(); }, signal);
         xf.sub('db:cadence', (v) => { this.v.cadence.textContent = num(v); }, signal);
         xf.sub('db:cadenceTarget', (v) => { this.v['cadence-target'].textContent = v > 0 ? `Target ${Math.round(v)}` : ''; }, signal);
@@ -153,6 +161,7 @@ class NofunRideHero extends HTMLElement {
             const action = e.target.closest('[data-action]')?.dataset.action;
             if(action === 'skip') xf.dispatch('ui:watchLap');
             if(action === 'back') xf.dispatch('ui:watchBack');
+            if(action === 'follow') xf.dispatch('nofun:follow-workout');
         }, signal);
         xf.sub('db:elapsed', (v) => {
             this.v.elapsed.textContent = mmss(v || 0);
@@ -182,11 +191,40 @@ class NofunRideHero extends HTMLElement {
             this.v.target.textContent = num(resistance);
             this.v['target-note'].textContent = 'You set the power with gears and legs';
         } else {
-            this.v['target-label'].textContent = 'Target';
+            const { own, hold } = this.s;
+            this.v['target-label'].textContent = hold ? 'Held' : own > 0 ? 'Your target' : 'Target';
             this.v.target.textContent = target > 0 ? `${Math.round(target)} W` : '–';
             this.v['target-note'].textContent = range ? 'ERG · inside the zone' : (target > 0 ? 'ERG' : '');
         }
+        this.drawFollow();
         this.drawBand();
+    }
+    // the rider took the target over (-/+ or Hold): one tap gives it back to the workout. It
+    // takes the place of the note, so the card keeps its height.
+    drawFollow() {
+        const { own, hold, workoutTarget, workoutStatus } = this.s;
+        const show = hold || (own > 0 && workoutStatus === 'started');
+        this.v.follow.hidden = !show;
+        this.v['target-note'].hidden = show;
+        if(!show) return;
+        const watts = workoutTarget > 0 ? `${Math.round(workoutTarget)} W` : '';
+        this.v.follow.textContent = watts ? `↺ Workout ${watts}` : '↺ Follow the workout';
+        this.v.follow.setAttribute('aria-label', `Back to the workout's target${watts ? `, ${watts}` : ''}${hold ? ' (ends Hold)' : ''}`);
+    }
+    // the whole workout: what is left of it (the total before the start; nothing on a free ride)
+    drawLeft() {
+        const { workout, intervalIndex, lapTime, workoutStatus, watchStatus } = this.s;
+        const intervals = workout?.intervals ?? [];
+        const total = intervals.reduce((sum, i) => sum + (i?.duration ?? 0), 0);
+        let left = NaN;
+        if(total > 0 && workoutStatus === 'started') {
+            const at = workoutPosition(intervals, intervalStarts(intervals), intervalIndex, lapTime);
+            if(at >= 0) left = total - at;
+        } else if(total > 0 && watchStatus === 'stopped') {
+            left = total;
+        }
+        this.v['left-line'].hidden = !Number.isFinite(left);
+        if(Number.isFinite(left)) this.v['workout-left'].textContent = mmss(Math.max(0, left));
     }
     drawBand() {
         const { mode, target, power, range } = this.s;
@@ -202,12 +240,14 @@ class NofunRideHero extends HTMLElement {
         this.v.dot.hidden = !(power > 0);
         this.v.lo.textContent = range ? `${lo} W` : '';
         this.v.hi.textContent = range ? `${hi} W` : '';
-        this.v['band-note'].textContent = range ? 'The target moves inside the zone with your cadence' : '';
+        const ridersOwn = this.s.hold || this.s.own > 0;
+        this.v['band-note'].textContent = !range ? '' : ridersOwn ? 'The zone of the workout: your target stays put' : 'The target moves inside the zone with your cadence';
     }
     drawNp() {
         this.v['lap-np'].textContent = num(normalizedPower(this.s.lapSamples));
     }
     drawLap() {
+        this.drawLeft();
         const { lapTime, workout, intervalIndex } = this.s;
         this.v.left.textContent = mmss(lapTime);
         const duration = workout?.intervals?.[intervalIndex]?.duration;

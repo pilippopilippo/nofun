@@ -35,6 +35,11 @@ ZWO = """<workout_file><author>e2e</author><name>E2E upload</name><sportType>bik
 SHORT_ZWO = """<workout_file><author>e2e</author><name>E2E short</name><sportType>bike</sportType><workout>
 <SteadyState Duration="4" Power="0.5"/><SteadyState Duration="4" Power="0.7"/></workout></workout_file>"""
 
+# a warm-up ramp of two 10 s steps (0-10, 10-20 s), then 10 s intervals (20-30, 30-40 s): each
+# check below lands 3 s or more away from a boundary
+OVERRIDE_ZWO = """<workout_file><author>e2e</author><name>E2E override</name><sportType>bike</sportType><workout>
+<Warmup Duration="20" PowerLow="0.4" PowerHigh="0.5"/><SteadyState Duration="10" Power="0.6"/><SteadyState Duration="10" Power="0.7"/><SteadyState Duration="30" Power="0.55"/></workout></workout_file>"""
+
 results = []
 
 # Known bugs, reported but not failing the run until they are fixed (see README, CI section).
@@ -397,10 +402,23 @@ def main():
             assert tabs == ['Workouts', 'Create', 'Rides'], tabs
             tab(page, 'editor')
             assert page.locator('#view--workouts-editor').is_visible()
-            labels = page.evaluate("[...document.querySelectorAll('.nf-editor-btn')].map(e => e.textContent.trim())")
-            assert labels == ['Add interval', 'Remove interval', 'Save to Workouts', 'Download .zwo'], labels
-            page.fill('#view--workouts-editor .editor--name, #view--workouts-editor input', 'E2E created')
-            click(page, '#view--workouts-editor .editor--save')
+            ed = '#view--workouts-editor'
+            labels = page.evaluate(f"[...document.querySelectorAll('{ed} .nf-cr-actions .nf-btn')].map(e => e.textContent.trim())")
+            assert labels == ['+ Add interval', 'Start over', 'Download .zwo', 'Save to Workouts'], labels
+            page.fill(f'{ed} [name="name"]', 'E2E created')
+            # power typed in watts (the FTP is set): the % of FTP shows under it
+            assert page.get_attribute(f'{ed} [data-unit="w"]', 'aria-pressed') == 'true'
+            page.fill(f'{ed} [data-row="0"] [name="duration"]', '4')
+            page.fill(f'{ed} [data-row="0"] [name="power"]', '200')
+            hint = page.inner_text(f'{ed} [data-row="0"] [data-hint="power"]')
+            assert hint.endswith('% FTP'), hint
+            click(page, f'{ed} [data-action="add"]')
+            page.fill(f'{ed} [data-row="1"] [name="power"]', 'lots')
+            click(page, f'{ed} [data-action="save"]')
+            message = page.inner_text(f'{ed} [data-v="message"]')
+            assert message.startswith('Interval 2:'), f'a wrong power was saved: {message}'
+            page.fill(f'{ed} [data-row="1"] [name="power"]', '150')
+            click(page, f'{ed} [data-action="save"]')
             page.wait_for_timeout(800)
             assert 'active' in (page.get_attribute('#view--workouts-workouts', 'class') or ''), 'Save did not go back to Workouts'
             assert page.get_attribute('nofun-library-tools [data-filter="yours"]', 'aria-pressed') == 'true'
@@ -504,6 +522,51 @@ def main():
             page.wait_for_timeout(2000)
             elapsed = page.evaluate("document.querySelector('nofun-ride-hero [data-v=\"elapsed\"]').textContent")
             assert time() == first and elapsed == '0:00', f'the timer still runs: {time()} {elapsed}'
+            page.evaluate("document.querySelector('nofun-ride-flow [data-action=\"new\"]')?.click()")
+        _()
+
+        @check('ride: -/+ hold until the next interval, Hold keeps the target, one tap gives it back')
+        def _():
+          v = lambda key: page.evaluate(f"document.querySelector('nofun-ride-hero [data-v=\"{key}\"]').textContent")
+          try:
+            zwo = Path(tempfile.mkdtemp()) / 'override.zwo'
+            zwo.write_text(OVERRIDE_ZWO)
+            go(page, 'Library')
+            tab(page, 'library')
+            page.set_input_files('#workouts-page input[type="file"], input[type="file"]', str(zwo))
+            page.wait_for_timeout(600)
+            click(page, 'workout-item:has(.workout--name:text-is("E2E override")) .nf-card-ride')
+            assert v('workout-left') == '1:10', f'before the start Left is the whole workout: {v("workout-left")}'
+            page.evaluate("document.querySelector('nofun-ride-flow [data-action=\"start\"]').click()")
+            page.wait_for_timeout(1500)
+            first = int(v('target').split()[0])
+            for _ in range(3):
+                page.click('#power-target-inc')
+            mine = int(v('target').split()[0])
+            assert mine > first and v('target-label') == 'Your target', (first, mine, v('target-label'))
+            assert v('follow').startswith('↺ Workout'), v('follow')
+            page.wait_for_timeout(11000)  # ~13 s: the warm-up ramp is on its second step
+            assert int(v('target').split()[0]) == mine, f'the ramp took the target back: {v("target")} instead of {mine}'
+            page.wait_for_timeout(11000)  # ~24 s: the next interval
+            back = int(v('target').split()[0])
+            assert back != mine and v('target-label') == 'Target', f'the next interval did not follow the workout: {v("target")}'
+            click(page, '.nf-hold')
+            page.click('#power-target-inc')
+            held = int(v('target').split()[0])
+            assert v('target-label') == 'Held' and page.get_attribute('.nf-hold', 'aria-pressed') == 'true'
+            page.wait_for_timeout(10000)  # ~34 s: one more interval
+            assert int(v('target').split()[0]) == held, f'Hold let the workout change the target: {v("target")}'
+            click(page, 'nofun-ride-hero [data-action="follow"]')
+            assert page.get_attribute('.nf-hold', 'aria-pressed') == 'false' and v('target-label') == 'Target'
+            assert int(v('target').split()[0]) != held
+            left, elapsed = v('workout-left'), v('elapsed')
+            assert left.startswith('0:') and 25 < int(left[2:]) < 45 and elapsed != '0:00', (left, elapsed)
+          finally:
+            page.click('#watch-pause', force=True)
+            page.click('#watch-stop', force=True)
+            page.wait_for_timeout(200)
+            page.evaluate("document.querySelector('.nf-stop-dialog [data-action=\"end\"]')?.click()")
+            page.wait_for_timeout(500)
             page.evaluate("document.querySelector('nofun-ride-flow [data-action=\"new\"]')?.click()")
         _()
 

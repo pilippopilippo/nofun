@@ -57,7 +57,11 @@ let db = {
 
     mode: models.mode.default,
     page: models.page.default,
+    // nofun: Hold (the workout changes neither mode nor targets), the ERG target the rider set
+    // for this interval, and the target the workout asks for now (see watch.js, applyStep)
     lock: false,
+    powerOverride: 0,
+    workoutPowerTarget: 0,
 
     // Profile
     ftp: models.ftp.default,
@@ -221,9 +225,8 @@ xf.reg('ui:page-set', (page, db) => {
 });
 
 // Modes
+// the rider's choice always works (Hold only stops the workout from changing the mode)
 xf.reg('ui:mode-set', (mode, db) => {
-    if(db.lock) return;
-
     db.mode = models.mode.set(mode);
 
     if(equals(mode, ControlMode.erg)) {
@@ -237,13 +240,13 @@ xf.reg('ui:mode-set', (mode, db) => {
     }
 });
 
-xf.reg('ui:lock-set', (_, db) => {
+// Hold: on keeps the targets as they are; off gives them back to the workout
+function toggleHold(db) {
     db.lock = !db.lock;
-});
-
-xf.reg('ui:lock-toggle', (_, db) => {
-    db.lock = !db.lock;
-});
+    if(!db.lock) xf.dispatch('nofun:follow-workout');
+}
+xf.reg('ui:lock-set', (_, db) => toggleHold(db));
+xf.reg('ui:lock-toggle', (_, db) => toggleHold(db));
 
 
 // UI options
@@ -256,11 +259,21 @@ xf.reg('ui:data-tile-switch-set', (index, db) => {
 xf.reg('ui:power-target-set', (powerTarget, db) => {
     db.powerTarget = models.powerTarget.set(powerTarget);
 });
+// nofun: a target the rider sets (-/+, the keyboard, a controller, typed) while a workout runs
+// is theirs until the next interval: the workout's steps and the zone (range-erg.js) leave it
+// alone. Set before the target, so they know it is the rider's when the target changes.
+function ownPowerTarget(db, watts) {
+    if(equals(db.workoutStatus, 'started') && !db.lock) db.powerOverride = watts > 0 ? watts : 0;
+    db.powerTarget = watts;
+}
 xf.reg('ui:power-target-inc', (_, db) => {
-    db.powerTarget = models.powerTarget.inc(db.powerTarget);
+    ownPowerTarget(db, models.powerTarget.inc(db.powerTarget));
 });
 xf.reg(`ui:power-target-dec`, (_, db) => {
-    db.powerTarget = models.powerTarget.dec(db.powerTarget);
+    ownPowerTarget(db, models.powerTarget.dec(db.powerTarget));
+});
+xf.reg('ui:power-target-input', (powerTarget, db) => {
+    ownPowerTarget(db, models.powerTarget.set(powerTarget));
 });
 xf.reg('ui:cadence-target-set', (cadenceTarget, db) => {
     db.cadenceTarget = models.cadenceTarget.set(cadenceTarget);

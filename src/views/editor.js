@@ -1,703 +1,430 @@
-import { xf, equals, exists, empty, first, second, last, toFixed } from '../functions.js';
-import { models, } from '../models/models.js';
-import { formatTime } from '../utils.js';
+//
+// Create: a workout, interval by interval
+//
+// Each interval has a duration, a power (in watts or in % of FTP: the rider picks), and if
+// wanted a ramp to another power, a cadence, or a slope instead of power. The workout is saved
+// as % of FTP, like every workout in the library, so its watts follow the FTP after a test;
+// the editor shows both, watts and %.
+//
+// Save puts it in Workouts (under Yours) through the same path as an uploaded .zwo; Download
+// gives the .zwo. The profile and the total time follow every change.
+//
+// Auuki's editor asked for power in % only (typing 150 meant 150 %), started every interval
+// at 0 %, removed only the last interval whatever was selected, and its Save kept the
+// intervals of rows removed before.
+//
+
+import { xf } from '../functions.js';
 import { zwo } from '../workouts/zwo.js';
 import { fileHandler } from '../file.js';
-import { uuid } from '../storage/uuid.js';
+import { profilePaths } from './ride-flow.js';
 
-function stringToSeconds(str) {
-    const values = str.split(':').map(Number);
-    return first(values) * 60 + second(values);
+const UNIT_KEY = 'nofun:editor-unit';
+const RAMP_STEP = 10; // seconds, like the ramps read from a .zwo
+const CATEGORIES = ['Recovery', 'Endurance', 'Tempo', 'Sweet spot', 'Threshold', 'VO2 max', 'Anaerobic', 'Sprint', 'Test'];
+const DEFAULT_ROW = { duration: 300, power: 0.6, ramp: null, cadence: null, slope: null };
+
+const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const round = (value, digits = 3) => Math.round(value * 10 ** digits) / 10 ** digits;
+
+// ------------------------------------------------------------------------------- values
+// "5" or "5m" = 5 minutes, "1.5" = 90 s, "90s", "5:30", "1:05:00" -> seconds; NaN if not a time
+function parseDuration(text) {
+    const t = String(text ?? '').trim().toLowerCase().replace(',', '.');
+    let m;
+    let seconds = NaN;
+    if((m = t.match(/^(\d+)\s*(s|sec)$/))) seconds = Number(m[1]);
+    else if((m = t.match(/^(\d+(?:\.\d+)?)\s*(m|min)?$/))) seconds = Math.round(Number(m[1]) * 60);
+    else if((m = t.match(/^(\d+):([0-5]?\d)$/))) seconds = Number(m[1]) * 60 + Number(m[2]);
+    else if((m = t.match(/^(\d+):([0-5]?\d):([0-5]?\d)$/))) seconds = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+    return seconds > 0 ? seconds : NaN;
 }
 
-function toNumericString(str) {
-    return str.replace(/[^\d.-]/g, '');
+function formatDuration(seconds) {
+    if(!(seconds > 0)) return '';
+    const s = Math.round(seconds);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = String(s % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
 
-function Duration() {
-    function encode(num) {
-        return formatTime({value: num, format: 'mm:ss'});
-    }
-    function decode(str) {
-        return stringToSeconds(str);
-    }
-    function valid(decoded) {
-        return decoded > 0;
-    }
-    return Object.freeze({
-        encode,
-        decode,
-        valid,
-    });
+// power typed in the chosen unit ('w' or 'pct'); "150 W" or "60%" say their own unit.
+// -> share of FTP (0.6), NaN if not a power (or watts without an FTP), null if empty
+function parsePower(text, unit, ftp) {
+    const t = String(text ?? '').trim().toLowerCase().replace(',', '.');
+    if(t === '') return null;
+    const m = t.match(/^(\d+(?:\.\d+)?)\s*(w|%)?$/);
+    if(!m) return NaN;
+    const value = Number(m[1]);
+    const inWatts = m[2] ? m[2] === 'w' : unit === 'w';
+    if(inWatts) return ftp > 0 ? round(value / ftp) : NaN;
+    return round(value / 100);
 }
 
-function Power(args = {}) {
-    const _defaults = {
-        encode: '-',
-        decode: 0,
-    };
-
-    const defaults = args.defaults ?? _defaults;
-
-    function encode(num) {
-        let value = Math.floor(Math.abs(num) * 100);
-        if(!exists(value) || isNaN(value)) return defaults.encode;
-        return `${value}%`;
-    }
-    function decode(str) {
-        return parseInt(toNumericString(str)) / 100;
-    }
-    return Object.freeze({
-        encode,
-        decode
-    });
+// a share of FTP in the unit shown: '150' (W) or '60' (%)
+function formatPower(share, unit, ftp) {
+    if(!Number.isFinite(share)) return '';
+    if(unit === 'w') return ftp > 0 ? String(Math.round(share * ftp)) : '';
+    return String(round(share * 100, 1));
 }
 
-function Slope(args = {}) {
-    function encode(num) {
-        let value = parseFloat(num);
-        if(!exists(value) || isNaN(value)) {
-            return '-';
-        }
-        return `${toFixed(value, 1)}%`;
-    }
-    function decode(str) {
-        let value = parseFloat(toNumericString(str));
-        if(isNaN(value)) return undefined;
-        return value;
-    }
-    return Object.freeze({
-        encode,
-        decode
-    });
+// the same power in the other unit, for the hint under the field
+function otherUnit(share, unit, ftp) {
+    if(!Number.isFinite(share)) return '';
+    if(unit === 'w') return `${Math.round(share * 100)}% FTP`;
+    return ftp > 0 ? `${Math.round(share * ftp)} W` : '';
 }
 
-function Cadence(args = {}) {
-    function encode(num) {
-        let value = parseInt(num);
-        if(!exists(value) || isNaN(value)) return '-';
-        return `${value}`;
-    }
-    function decode(str) {
-        let value = parseInt(toNumericString(str));
-        if(isNaN(value)) return undefined;
-        return value;
-    }
-    return Object.freeze({
-        encode,
-        decode
-    });
+function parseNumber(text, { min, max, integer = false } = {}) {
+    const t = String(text ?? '').trim().replace(',', '.');
+    if(t === '') return null;
+    if(!/^-?\d+(\.\d+)?$/.test(t)) return NaN;
+    const value = Number(t);
+    if(integer && !Number.isInteger(value)) return NaN;
+    if(value < min || value > max) return NaN;
+    return value;
 }
 
-const fields = {
-    time: Duration(),
-    duration: Duration(),
-    power: Power(),
-    ramp: Power({defaults: {encode: '-', decode: undefined}}),
-    slope: Slope(),
-    cadence: Cadence(),
-};
-
-function Row(args = {}) {
-    const id = args.id ?? genId();
-
-    let state = {
-        time: 0,
-        duration: 60 * 10,
-        power: 0.0,
-        ramp: undefined,
-        slope: undefined,
-        cadence: undefined,
-        powerZone: undefined,
-        rampZone: undefined,
-        select: false,
-    };
-
-    function genId() {
-        return uuid();
-    }
-
-    function setTime(value) {
-        state.time = fields.time.decode(value);
-    }
-
-    function setDuration(value) {
-        state.duration = fields.duration.decode(value);
-    }
-
-    function setPower(value) {
-        const percentage = fields.power.decode(value);
-        if(isNaN(percentage)) return;
-        state.power = percentage;
-        state.powerZone = models.ftp.percentageToZone(state.power);
-    }
-
-    function setRamp(value) {
-        const percentage = fields.power.decode(value);
-        if(isNaN(percentage)) {
-            state.ramp = undefined;
-            state.rampZone = '';
-        } else {
-            state.ramp = percentage;
-            state.rampZone = models.ftp.percentageToZone(state.ramp);
-        };
-    }
-
-    function setSlope(value) {
-        const slope = fields.slope.decode(value);
-        state.slope = slope;
-    }
-
-    function setCadence(value) {
-        const cadence = fields.cadence.decode(value);
-        state.cadence = cadence;
-    }
-
-    function getId() {
-        return state.id;
-    }
-
-    function getSelect() {
-        return state.select;
-    }
-
-    function getTime() {
-        return state.time;
-    }
-
-    function getDuration() {
-        return state.duration;
-    }
-
-    function getPower() {
-        return state.power;
-    }
-
-    function getRamp() {
-        return state.ramp;
-    }
-
-    function getSlope() {
-        return state.slope;
-    }
-
-    function getCadence() {
-        return state.cadence;
-    }
-
-    function set(data) {
-        state = Object.assign(state, data);
-    }
-
-    function get() {
-        return Object.assign({}, state);
-    }
-
-    function switchSelect() {
-        state.select = !state.select;
-    }
-
-    function toView(data) {
-        return Object.keys(data).reduce((acc, key) => {
-            acc[key] = fields[key]?.encode(data[key]);
-            return acc;
-        }, {});
-    }
-
-    function toInterval(row = state) {
-        if(exists(row.ramp)) {
-            return { duration: row.duration, steps: toRamp(row), };
-        } else {
-            return { duration: row.duration, steps: [toStep(row)], };
-        }
-    }
-
-    function toRamp(row) {
-        const timeStep = 10;
-        const duration = row.duration;
-        const stepsCount = parseInt(duration / timeStep);
-        const powerStep  = (row.ramp - row.power) / (stepsCount - 1);
-
-        let steps = [];
-        let power = row.power;
-
-        for(let i = 0; i < stepsCount; i++) {
-            const step = {duration: timeStep, power};
-            if(exists(row.slope)) step.slope = row.slope;
-            if(exists(row.cadence)) step.cadence = row.cadence;
-            steps.push(step);
-            power = (power + powerStep);
-        }
-
-        const fixedSteps = steps.map((step) => {
-            step.power = toFixed(step.power, 2);
-            return step;
-        });
-
-        return steps;
-    }
-
-    function toStep(row) {
-        const step = {
-            duration: row.duration,
-        };
-        if(exists(row.power)) step.power = row.power;
-        if(exists(row.slope)) step.slope = row.slope;
-        if(exists(row.cadence)) step.cadence = row.cadence;
+// ------------------------------------------------------------------------------- workout
+// a row -> an interval (Auuki's shape: { duration, steps }); a ramp is steps of RAMP_STEP
+// seconds from the power to the ramp's end, the last step takes what is left
+function rowToInterval(row) {
+    const extra = (step) => {
+        if(Number.isFinite(row.cadence)) step.cadence = row.cadence;
         return step;
+    };
+    if(Number.isFinite(row.slope)) {
+        return { duration: row.duration, steps: [extra({ duration: row.duration, slope: row.slope })] };
     }
-
-    return Object.freeze({
-        setDuration,
-        setPower,
-        setRamp,
-        setSlope,
-        setCadence,
-        getId,
-        getSelect,
-        getDuration,
-        getPower,
-        getRamp,
-        getSlope,
-        getCadence,
-        set,
-        get,
-        switchSelect,
-        toView,
-        toInterval,
-        toStep,
-    });
+    const isRamp = Number.isFinite(row.ramp) && row.ramp !== row.power;
+    if(!isRamp) {
+        return { duration: row.duration, steps: [extra({ duration: row.duration, power: row.power })] };
+    }
+    const count = Math.max(2, Math.floor(row.duration / RAMP_STEP));
+    const steps = [];
+    for(let i = 0; i < count; i++) {
+        const duration = i < count - 1 ? RAMP_STEP : row.duration - RAMP_STEP * (count - 1);
+        steps.push(extra({ duration, power: round(row.power + (row.ramp - row.power) * i / (count - 1)) }));
+    }
+    return { duration: row.duration, steps };
 }
 
-function Selection(args = {}) {
-    const state = new Map();
-
-    function set(rows) {
-        rows.forEach(add);
-        return state;
+// what is wrong with a row, in words; [] when it can be ridden
+function rowErrors(row) {
+    const errors = [];
+    if(!(row.duration > 0)) errors.push(['duration', 'the duration is minutes, or m:ss like 5:30']);
+    if(!Number.isFinite(row.slope)) {
+        if(!Number.isFinite(row.power)) errors.push(['power', 'the power is a number, in watts or in % of FTP']);
+        if(Number.isNaN(row.ramp)) errors.push(['ramp', 'the ramp\'s end is not a power']);
     }
-    function get() {
-        return state;
-    }
-    function add(row) {
-        state.set(row.id, row);
-        return state;
-    }
-    function remove(row) {
-        state.delete(row.id);
-        return state;
-    }
-    function clear() {
-        state.clear();
-        return state;
-    }
-
-    return Object.freeze({
-        set,
-        get,
-        add,
-        remove,
-        clear,
-    });
+    if(Number.isNaN(row.slope)) errors.push(['slope', 'the slope is a % from -20 to 20']);
+    if(Number.isNaN(row.cadence)) errors.push(['cadence', 'the cadence is rpm from 30 to 150']);
+    return errors;
 }
 
-function Editor() {
-    const rows = [];
-
-    let workout = {
+function buildWorkout({ name, category, description, rows }) {
+    const intervals = rows.map(rowToInterval);
+    return {
         meta: {
-            name: 'New Workout',
-            author: 'nofun',
-            category: 'SweetSpot',
-            description: 'Best workout ever!',
-            type: 'bike',
+            name: (name ?? '').trim() || 'My workout',
+            author: 'You',
+            category: (category ?? '').trim() || 'Custom',
+            description: (description ?? '').trim(),
+            duration: intervals.reduce((sum, i) => sum + i.duration, 0),
         },
-        intervals: [],
+        intervals,
     };
-
-    function setName(value) {
-        workout.meta.name = value;
-    }
-    function getName(value) {
-        return workout.meta.name;
-    }
-    function setAuthor(value) {
-        workout.meta.author = value;
-    }
-    function getAuthor(value) {
-        return workout.meta.author;
-    }
-    function setCategory(value) {
-        workout.meta.category = value;
-    }
-    function getCategory(value) {
-        return workout.meta.category;
-    }
-    function setDescription(value) {
-        workout.meta.description = value;
-    }
-    function getDescription(value) {
-        return workout.meta.description;
-    }
-    function add() {
-
-        const addition = [];
-
-        rows.forEach(row => {
-            const selected = row.getSelect();
-            if(selected) {
-                const r = Row();
-                r.set(row.get());
-                r.switchSelect();
-                rows.push(r);
-                addition.push(r);
-            }
-        });
-
-        if(empty(addition)) {
-            const row = Row();
-            rows.push(row);
-            addition.push(row);
-        }
-
-        return addition;
-    }
-    function remove() {
-        rows.pop();
-        return rows;
-    }
-    function save() {
-        const meta = rows.reduce((acc, row) => {
-            acc.duration += row.get().duration;
-            return acc;
-        }, {duration: 0});
-
-        const intervals = rows.reduce((acc, row) => {
-            acc.push(row.toInterval());
-            return acc;
-        }, []);
-
-        workout.meta = Object.assign(workout.meta, meta);
-        workout.intervals = Object.assign(workout.intervals, intervals);
-
-        console.log(workout);
-    }
-    function format(args = {}) {
-        return toZwo(workout);
-    }
-    function toZwo(data) {
-        return zwo.write(zwo.fromInterval(data));
-    }
-
-    return Object.freeze({
-        setName,
-        getName,
-        setAuthor,
-        getAuthor,
-        setCategory,
-        getCategory,
-        setDescription,
-        getDescription,
-        add,
-        remove,
-        save,
-        format,
-        toZwo,
-    });
 }
 
-function RowView(args = {}) {
-    const model = args.model;
+function toZwo(workout) {
+    return zwo.write(zwo.fromInterval(workout));
+}
 
-    const selectors = {
-        select: '.select',
-        on: '.editor--radio-on',
-        off: '.editor--radio-off',
-        time: '.time',
-        duration: '.duration',
-        power: '.power',
-        ramp: '.ramp',
-        slope: '.slope',
-        cadence: '.cadence',
-    };
-
-    let $root;
-    let $select;
-    let $on;
-    let $off;
-    let $time;
-    let $duration;
-    let $power;
-    let $ramp;
-    let $slope;
-    let $cadence;
-
-    let abortController;
-    let signal;
-
-    function connect($this) {
-        $root = $this;
-        $select = $root.querySelector(selectors.select);
-        $on = $root.querySelector(selectors.on);
-        $off = $root.querySelector(selectors.off);
-        $time = $root.querySelector(selectors.time);
-        $duration = $root.querySelector(selectors.duration);
-        $power = $root.querySelector(selectors.power);
-        $ramp = $root.querySelector(selectors.ramp);
-        $slope = $root.querySelector(selectors.slope);
-        $cadence = $root.querySelector(selectors.cadence);
-
-        abortController = new AbortController();
-        signal = { signal: abortController.signal };
-
-        $select.addEventListener(`pointerup`, onSelect.bind(this), signal);
-        $duration.addEventListener(`input`, onDuration.bind(this), signal);
-        $power.addEventListener(`input`, onPower.bind(this), signal);
-        $ramp.addEventListener(`input`, onRamp.bind(this), signal);
-        $slope.addEventListener(`input`, onSlope.bind(this), signal);
-        $cadence.addEventListener(`input`, onCadence.bind(this), signal);
-
-        renderPowerZone();
-        renderRampZone();
-    }
-    function disconnect() {
-        abortController.abort();
-    }
-    function onSelect(e) {
-        model.switchSelect();
-        const selected = model.getSelect();
-
-        if(selected) {
-            select();
-        } else {
-            unselect();
-        }
-    }
-    function select() {
-        $on.classList.add('selected');
-        $off.classList.remove('selected');
-    }
-    function unselect() {
-        $on.classList.remove('selected');
-        $off.classList.add('selected');
-    }
-    function renderPowerZone() {
-        const zoneClass = model.get().powerZone;
-        $power.className = $power.className
-              .replace(/(\zone.*)/gi, `zone-${zoneClass}-color`);
-    }
-    function renderRampZone() {
-        const zoneClass = model.get().rampZone;
-        $ramp.className = $ramp.className
-            .replace(/(\zone.*)/gi, `zone-${zoneClass}-color`);
-    }
-    function onDuration(e) {
-        model.setDuration(e.target.value);
-    }
-    function onPower(e) {
-        model.setPower(e.target.value);
-        renderPowerZone();
-    }
-    function onRamp(e) {
-        model.setRamp(e.target.value);
-        renderRampZone();
-    }
-    function onSlope(e) {
-        model.setSlope(e.target.value);
-    }
-    function onCadence(e) {
-        model.setCadence(e.target.value);
-    }
-    function template(data) {
-        return `<div class="editor--row">
-            <div class="editor--td select">
-                <svg class="editor--radio editor--radio-off selected"
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 24 24">
-                    <path d="M0 0h24v24H0V0z" fill="none"/>
-                    <path fill="#none" class="path" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z"/>
-                </svg>
-                <svg class="editor--radio editor--radio-on"
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 24 24">
-                    <path d="M0 0h24v24H0V0z" fill="none"/>
-                    <path class="path" fill="#none" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0
-                            18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z"/>
-                    <circle class="circle" cx="12" cy="12" r="5" fill="#none"/>
-                </svg>
-            </div>
-            <div class="editor--td editor--static time">${data.time}</div>
-            <input class="editor--td duration" type="text" value="${data.duration}" />
-            <input class="editor--td power zone" type="text" value="${data.power}" />
-            <input class="editor--td ramp zone" type="text" value="${data.ramp}" />
-            <input class="editor--td slope" type="text" value="${data.slope}" />
-            <input class="editor--td cadence" type="text" value="${data.cadence}" />
-        </div>`;
-    }
-    function build() {
-        return template(model.toView(model.get()));
-    }
-
-    return Object.freeze({
-        connect,
-        disconnect,
-        template,
-        build,
-    });
+// ------------------------------------------------------------------------------- view
+function loadUnit() {
+    try { return localStorage.getItem(UNIT_KEY); } catch(e) { return null; }
+}
+function saveUnit(unit) {
+    try { localStorage.setItem(UNIT_KEY, unit); } catch(e) { /* a preference only */ }
 }
 
 class WorkoutEditor extends HTMLElement {
-    constructor() {
-        super();
-
-        this.selectors = {
-            name: '.editor--name',
-            author: '.editor--author',
-            category: '.editor--category',
-            description: '.editor--description',
-            body: '.editor--body',
-            add: '.editor--add',
-            remove: '.editor--remove',
-            save: '.editor--save',
-            download: '.editor--download',
-        };
-        this.editor = Editor();
-        this.rows = new Map();
-    }
     connectedCallback() {
-        const self = this;
         this.abortController = new AbortController();
-        this.signal = { signal: self.abortController.signal };
+        const signal = { signal: this.abortController.signal };
+        this.ftp = 0;
+        this.unit = loadUnit() ?? 'w';
+        this.fresh();
+        this.render();
 
-        this.$root = this;
-        this.$name = this.$root.querySelector(this.selectors.name);
-        this.$author = this.$root.querySelector(this.selectors.author);
-        this.$category = this.$root.querySelector(this.selectors.category);
-        this.$description = this.$root.querySelector(this.selectors.description);
-        this.$body = this.$root.querySelector(this.selectors.body);
-        this.$add = this.$root.querySelector(this.selectors.add);
-        this.$remove = this.$root.querySelector(this.selectors.remove);
-        this.$save = this.$root.querySelector(this.selectors.save);
-        this.$download = this.$root.querySelector(this.selectors.download);
-        this.setTimeRefs();
-
-        this.$body.addEventListener('input', this.setTime.bind(this), this.signal);
-        this.$name.addEventListener(`input`, this.onName.bind(this), this.signal);
-        this.$author.addEventListener(`input`, this.onAuthor.bind(this), this.signal);
-        this.$category.addEventListener(`input`, this.onCategory.bind(this), this.signal);
-        this.$description.addEventListener(`input`, this.onDescription.bind(this), this.signal);
-        this.$add.addEventListener(`pointerup`, this.onAdd.bind(this), this.signal);
-        this.$remove.addEventListener(`pointerup`, this.onRemove.bind(this), this.signal);
-        this.$save.addEventListener(`pointerup`, this.onSave.bind(this), this.signal);
-        this.$download.addEventListener(`pointerup`, this.onDownload.bind(this), this.signal);
-
-        this.$name.value = this.editor.getName();
-        this.$author.value = this.editor.getAuthor();
-        this.$category.value = this.editor.getCategory();
-        this.$description.value = this.editor.getDescription();
-
-        this.onAdd();
+        xf.sub('db:ftp', (ftp) => {
+            this.ftp = ftp > 0 ? ftp : 0;
+            this.renderRows();
+            this.renderUnit();
+            this.renderSummary();
+        }, signal);
+        this.addEventListener('input', (e) => this.onInput(e), signal);
+        this.addEventListener('change', (e) => this.onChange(e), signal);
+        this.addEventListener('click', (e) => this.onClick(e), signal);
     }
     disconnectedCallback() {
-        this.abortController.abort();
+        this.abortController?.abort();
+        clearTimeout(this.clearTimer);
     }
-    setTimeRefs() {
-        this.$durationInputs = this.$body.querySelectorAll('.editor--td.duration');
-        this.$timeOutputs = this.$body.querySelectorAll('.editor--td.time');
+    fresh() {
+        this.meta = { name: '', category: '', description: '' };
+        this.rows = [{ ...DEFAULT_ROW }];
     }
-    setTime(e) {
-        const self = this;
-        let acc = 0;
-        self.$durationInputs.forEach((input, i) => {
-            self.$timeOutputs.item(i).textContent = fields.time.encode(acc);
-            acc += fields.duration.decode(input.value);
-        });
+    shownUnit() {
+        return this.ftp > 0 ? this.unit : 'pct';
     }
-    onName(e) {
-        this.editor.setName(e.target.value);
-    }
-    onAuthor(e) {
-        this.editor.setAuthor(e.target.value);
-    }
-    onCategory(e) {
-        this.editor.setCategory(e.target.value);
-    }
-    onDescription(e) {
-        this.editor.setDescription(e.target.value);
-    }
-    onAdd(e) {
-        // const rowModel = this.editor.add();
-        // const rowView = RowView({model: rowModel});
-        // this.rows.set(this.rows.size, rowView);
-        // this.$body.insertAdjacentHTML('beforeend', rowView.build());
-        // const $row = this.$body.lastChild;
-        // rowView.connect($row);
 
-        // this.setTimeRefs();
-        // this.setTime();
-
-        const rowModels = this.editor.add();
-
-        rowModels.forEach(rowModel => {
-            const rowView = RowView({model: rowModel});
-            this.rows.set(this.rows.size, rowView);
-            this.$body.insertAdjacentHTML('beforeend', rowView.build());
-            const $row = this.$body.lastChild;
-            rowView.connect($row);
-
-            this.setTimeRefs();
-            this.setTime();
-        });
-
+    // ----------------------------------------------------------------- events
+    onInput(e) {
+        const el = e.target;
+        if(el.name in this.meta) {
+            this.meta[el.name] = el.value;
+            return;
+        }
+        const li = el.closest('[data-row]');
+        if(!li) return;
+        const row = this.rows[Number(li.dataset.row)];
+        const unit = this.shownUnit();
+        if(el.name === 'duration') row.duration = parseDuration(el.value);
+        if(el.name === 'power') row.power = parsePower(el.value, unit, this.ftp) ?? NaN;
+        if(el.name === 'ramp') row.ramp = parsePower(el.value, unit, this.ftp);
+        if(el.name === 'cadence') row.cadence = parseNumber(el.value, { min: 30, max: 150, integer: true });
+        if(el.name === 'slope') row.slope = parseNumber(el.value, { min: -20, max: 20 });
+        this.renderRowState(li, row);
+        this.renderSummary();
     }
-    onRemove(e) {
-        if(this.rows.size > 0) {
-            this.editor.remove();
-            const $row = this.$body.lastChild;
-            const rowView = this.rows.get(this.rows.size-1);
-            rowView.disconnect();
-            $row.remove();
-
-            this.setTimeRefs();
-            this.setTime();
+    onChange(e) {
+        // a duration reads back tidy once the field is left: "5" becomes "5:00"
+        if(e.target.name === 'duration') {
+            const row = this.rows[Number(e.target.closest('[data-row]').dataset.row)];
+            if(row.duration > 0) e.target.value = formatDuration(row.duration);
         }
     }
-    validate(fn) {
-        // const { isValid, errors } = this.editor.validate();
-        // if(isValid) {
-        //     fn();
-        // } else {
-        //     this.onError(errors);
-        // }
+    onClick(e) {
+        const button = e.target.closest('[data-action]');
+        if(!button) return;
+        const action = button.dataset.action;
+        const index = Number(button.closest('[data-row]')?.dataset.row);
+        if(action === 'unit') {
+            this.unit = button.dataset.unit;
+            saveUnit(this.unit);
+            this.renderUnit();
+            this.renderRows();
+        }
+        if(action === 'add') {
+            const last = this.rows[this.rows.length - 1];
+            this.rows.push(last ? { ...last } : { ...DEFAULT_ROW });
+            this.renderRows(this.rows.length - 1);
+        }
+        if(action === 'duplicate') {
+            this.rows.splice(index + 1, 0, { ...this.rows[index] });
+            this.renderRows(index + 1);
+        }
+        if(action === 'delete') {
+            this.rows.splice(index, 1);
+            this.renderRows(Math.min(index, this.rows.length - 1));
+        }
+        if(action === 'up' && index > 0) {
+            [this.rows[index - 1], this.rows[index]] = [this.rows[index], this.rows[index - 1]];
+            this.renderRows(index - 1, 'up');
+        }
+        if(action === 'down' && index < this.rows.length - 1) {
+            [this.rows[index + 1], this.rows[index]] = [this.rows[index], this.rows[index + 1]];
+            this.renderRows(index + 1, 'down');
+        }
+        if(action === 'save') this.save();
+        if(action === 'download') this.download();
+        // Start over throws the intervals away: a second tap within 4 s confirms it
+        if(action === 'clear') {
+            if(button.dataset.armed !== 'true') {
+                button.dataset.armed = 'true';
+                button.textContent = 'Tap again to clear';
+                clearTimeout(this.clearTimer);
+                this.clearTimer = setTimeout(() => {
+                    button.dataset.armed = 'false';
+                    button.textContent = 'Start over';
+                }, 4000);
+                return;
+            }
+            clearTimeout(this.clearTimer);
+            this.fresh();
+            this.render();
+        }
+        if(['add', 'duplicate', 'delete', 'up', 'down'].includes(action)) this.renderSummary();
+    }
 
-        fn();
-    }
-    onError(errors) {
-    }
-    onSave() {
-        this.validate(this.save.bind(this));
-    }
-    onDownload() {
-        this.validate(this.download.bind(this));
+    // ----------------------------------------------------------------- save
+    // the workout, or null after showing what to fix
+    checked() {
+        const message = this.querySelector('[data-v="message"]');
+        if(!this.rows.length) {
+            message.textContent = 'Add at least one interval.';
+            message.className = 'nf-cr-message nf-cr-error';
+            return null;
+        }
+        const index = this.rows.findIndex((row) => rowErrors(row).length);
+        if(index >= 0) {
+            const [[field, words]] = rowErrors(this.rows[index]);
+            message.textContent = `Interval ${index + 1}: ${words}.`;
+            message.className = 'nf-cr-message nf-cr-error';
+            this.querySelector(`[data-row="${index}"] [name="${field}"]`)?.focus();
+            return null;
+        }
+        return buildWorkout({ ...this.meta, rows: this.rows });
     }
     save() {
-        this.editor.save();
-        // nofun: Auuki's Save only kept the workout inside the editor; now it lands in the
-        // library, through the same path as an uploaded .zwo
-        const name = (this.editor.getName() || 'New workout').trim();
-        const zwo = this.editor.format({format: 'zwo'});
-        xf.dispatch('ui:workout:upload', [new File([zwo], `${name}.zwo`, { type: 'application/xml' })]);
+        const workout = this.checked();
+        if(!workout) return;
+        const file = new File([toZwo(workout)], `${workout.meta.name}.zwo`, { type: 'application/xml' });
+        xf.dispatch('ui:workout:upload', [file]);
+        // Library goes back to Workouts and shows Yours (library-views.js)
+        xf.dispatch('nofun:workout-saved', workout.meta.name);
+        this.fresh();
+        this.render();
+        const message = this.querySelector('[data-v="message"]');
+        message.textContent = `“${workout.meta.name}” is in your Workouts.`;
+        message.className = 'nf-cr-message';
     }
     download() {
-        this.editor.save();
-        const file = this.editor.format({format: 'zwo'});
-        const name = `${this.editor.getName()}.zwo`;
-        console.log(file);
-        fileHandler.download()(file, name, fileHandler.Type.TextPlain);
+        const workout = this.checked();
+        if(!workout) return;
+        fileHandler.download()(toZwo(workout), `${workout.meta.name}.zwo`, fileHandler.Type.TextPlain);
+    }
+
+    // ----------------------------------------------------------------- render
+    render() {
+        this.innerHTML = `
+            <header class="nf-editor-head">
+                <h2 class="nf-h1">Create a workout</h2>
+                <p class="nf-muted">Add its intervals, then Save: it goes to your Workouts, under Yours. Download gives the .zwo file.</p>
+            </header>
+            <div class="nf-cr">
+                <div class="nf-cr-meta">
+                    <label class="nf-cr-field"><span>Name</span>
+                        <input name="name" type="text" class="editor--name" placeholder="My workout" autocomplete="off" value="${esc(this.meta.name)}"></label>
+                    <label class="nf-cr-field"><span>Type</span>
+                        <input name="category" type="text" list="nf-cr-categories" placeholder="Threshold, Endurance…" autocomplete="off" value="${esc(this.meta.category)}"></label>
+                    <datalist id="nf-cr-categories">${CATEGORIES.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+                    <label class="nf-cr-field nf-cr-wide"><span>Description <span class="nf-muted">(optional)</span></span>
+                        <textarea name="description" rows="2" placeholder="What it is for, how to ride it">${esc(this.meta.description)}</textarea></label>
+                </div>
+                <div class="nf-cr-bar">
+                    <div class="nf-cr-units" role="group" aria-label="Power in">
+                        <span class="nf-muted">Power in</span>
+                        <button type="button" class="nf-chip" data-action="unit" data-unit="w">Watts</button>
+                        <button type="button" class="nf-chip" data-action="unit" data-unit="pct">% FTP</button>
+                    </div>
+                    <p class="nf-muted nf-small" data-v="unit-note"></p>
+                </div>
+                <div class="nf-cr-profile">
+                    <svg viewBox="0 0 240 44" preserveAspectRatio="none" role="img" aria-label="Profile of the workout" data-v="profile"></svg>
+                    <p class="nf-muted" data-v="total"></p>
+                </div>
+                <ol class="nf-cr-rows" data-v="rows" aria-label="Intervals"></ol>
+                <div class="nf-cr-actions">
+                    <button type="button" class="nf-btn" data-action="add">+ Add interval</button>
+                    <span class="nf-cr-spacer"></span>
+                    <button type="button" class="nf-btn" data-action="clear">Start over</button>
+                    <button type="button" class="nf-btn" data-action="download">Download .zwo</button>
+                    <button type="button" class="nf-btn nf-primary" data-action="save">Save to Workouts</button>
+                </div>
+                <p class="nf-cr-message" data-v="message" role="status" aria-live="polite"></p>
+            </div>`;
+        this.renderUnit();
+        this.renderRows();
+        this.renderSummary();
+    }
+    renderUnit() {
+        const unit = this.shownUnit();
+        for(const b of this.querySelectorAll('[data-action="unit"]')) {
+            b.setAttribute('aria-pressed', String(b.dataset.unit === unit));
+            b.disabled = b.dataset.unit === 'w' && !(this.ftp > 0);
+        }
+        const note = this.querySelector('[data-v="unit-note"]');
+        if(note) {
+            note.textContent = this.ftp > 0 ?
+                `FTP ${this.ftp} W. Saved as % of FTP: the watts follow your FTP after a test.` :
+                'Set your FTP in You to work in watts.';
+        }
+    }
+    // the rows from scratch (after add, delete, move, a new unit); focus goes to a field of
+    // the row `focus`, or to the same button after a move
+    renderRows(focus, move) {
+        const list = this.querySelector('[data-v="rows"]');
+        if(!list) return;
+        const unit = this.shownUnit();
+        const u = unit === 'w' ? 'W' : '%';
+        const n = this.rows.length;
+        list.innerHTML = this.rows.map((row, i) => `
+            <li class="nf-cr-row" data-row="${i}">
+                <span class="nf-cr-n" aria-hidden="true">${i + 1}</span>
+                <label class="nf-cr-f nf-cr-dur"><span>Duration</span>
+                    <input name="duration" type="text" inputmode="decimal" autocomplete="off" placeholder="m:ss" value="${esc(formatDuration(row.duration))}" aria-label="Interval ${i + 1}, duration"></label>
+                <label class="nf-cr-f nf-cr-pow"><span>Power <b>${u}</b></span>
+                    <input name="power" type="text" inputmode="decimal" autocomplete="off" value="${esc(formatPower(row.power, unit, this.ftp))}" aria-label="Interval ${i + 1}, power in ${unit === 'w' ? 'watts' : '% of FTP'}">
+                    <small data-hint="power"></small></label>
+                <label class="nf-cr-f nf-cr-ramp"><span>Ramp to <b>${u}</b></span>
+                    <input name="ramp" type="text" inputmode="decimal" autocomplete="off" placeholder="–" value="${esc(formatPower(row.ramp, unit, this.ftp))}" aria-label="Interval ${i + 1}, ramp to, optional">
+                    <small data-hint="ramp"></small></label>
+                <label class="nf-cr-f nf-cr-cad"><span>Cadence</span>
+                    <input name="cadence" type="text" inputmode="numeric" autocomplete="off" placeholder="–" value="${esc(row.cadence ?? '')}" aria-label="Interval ${i + 1}, cadence in rpm, optional"></label>
+                <label class="nf-cr-f nf-cr-slope"><span>Slope %</span>
+                    <input name="slope" type="text" inputmode="decimal" autocomplete="off" placeholder="–" value="${esc(row.slope ?? '')}" aria-label="Interval ${i + 1}, slope in %, optional, instead of power"></label>
+                <div class="nf-cr-tools">
+                    <button type="button" class="nf-cr-tool" data-action="up" aria-label="Move interval ${i + 1} up"${i === 0 ? ' disabled' : ''}>↑</button>
+                    <button type="button" class="nf-cr-tool" data-action="down" aria-label="Move interval ${i + 1} down"${i === n - 1 ? ' disabled' : ''}>↓</button>
+                    <button type="button" class="nf-cr-tool" data-action="duplicate" aria-label="Duplicate interval ${i + 1}">⧉</button>
+                    <button type="button" class="nf-cr-tool" data-action="delete" aria-label="Delete interval ${i + 1}">✕</button>
+                </div>
+            </li>`).join('');
+        list.querySelectorAll('[data-row]').forEach((li) => this.renderRowState(li, this.rows[Number(li.dataset.row)]));
+        if(Number.isInteger(focus) && focus >= 0) {
+            const li = list.querySelector(`[data-row="${focus}"]`);
+            (move ? li?.querySelector(`[data-action="${move}"]:not([disabled])`) ?? li?.querySelector('[name="duration"]') : li?.querySelector('[name="duration"]'))?.focus();
+        }
+    }
+    // hints and errors of one row, without touching what is being typed
+    renderRowState(li, row) {
+        const unit = this.shownUnit();
+        const slope = Number.isFinite(row.slope);
+        const bad = new Set(rowErrors(row).map(([field]) => field));
+        for(const input of li.querySelectorAll('input')) {
+            const empty = input.value.trim() === '';
+            // a field just emptied while typing is not an error yet: Save says what is missing
+            input.setAttribute('aria-invalid', String(bad.has(input.name) && !empty));
+        }
+        li.querySelector('[data-hint="power"]').textContent = slope ? 'not used: slope' : otherUnit(row.power, unit, this.ftp);
+        li.querySelector('[data-hint="ramp"]').textContent = slope ? '' : otherUnit(row.ramp, unit, this.ftp);
+        li.classList.toggle('nf-cr-sloped', slope);
+    }
+    renderSummary() {
+        const valid = this.rows.filter((row) => !rowErrors(row).length);
+        const workout = buildWorkout({ ...this.meta, rows: valid });
+        const svg = this.querySelector('[data-v="profile"]');
+        // without an FTP the shares still draw the shape (and its zone colours) against 250 W
+        if(svg) svg.innerHTML = valid.length ? profilePaths(workout, this.ftp || 250) : '';
+        const total = this.querySelector('[data-v="total"]');
+        if(total) {
+            const count = this.rows.length;
+            total.textContent = count ? `${formatDuration(workout.meta.duration) || '0:00'} · ${count} interval${count === 1 ? '' : 's'}` : 'No intervals yet';
+        }
+        const message = this.querySelector('[data-v="message"]');
+        if(message?.classList.contains('nf-cr-error') && !this.rows.some((row) => rowErrors(row).length)) {
+            message.textContent = '';
+            message.className = 'nf-cr-message';
+        }
     }
 }
 
 customElements.define('workout-editor', WorkoutEditor);
 
-export { Editor };
-
+export {
+    WorkoutEditor, parseDuration, formatDuration, parsePower, formatPower, otherUnit,
+    parseNumber, rowToInterval, rowErrors, buildWorkout, toZwo,
+};

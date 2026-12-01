@@ -128,6 +128,9 @@ class AutoStartCounter extends HTMLElement {
 
 customElements.define('auto-start-counter', AutoStartCounter);
 
+// nofun: Hold. Auuki's lock only stopped mode changes, the rider's own ones too, with no word
+// on what it did. Now it says Hold / Holding: the workout stops changing the mode and the
+// targets until it is released (db.js, watch.js: applyStep); the rider still changes both.
 class ModeLockToggle extends HTMLElement {
     constructor() {
         super();
@@ -137,10 +140,11 @@ class ModeLockToggle extends HTMLElement {
         const self = this;
         this.abortController = new AbortController();
         this.signal = { signal: self.abortController.signal };
-        this.$icon = this.querySelector('.mode-lock--toggle--icon');
+        this.$button = this.querySelector('button') ?? this;
         this.$use = this.querySelector('use');
+        this.$label = this.querySelector('.nf-hold-label');
 
-        this.addEventListener('pointerup', this.onPointerup.bind(this), this.signal);
+        this.$button.addEventListener('click', this.onClick.bind(this), this.signal);
         xf.sub('db:lock', this.onUpdate.bind(this), this.signal);
     }
     disconnectedCallback() {
@@ -150,15 +154,16 @@ class ModeLockToggle extends HTMLElement {
         this.isOn = value;
         this.render();
     }
-    onPointerup() {
+    onClick() {
         xf.dispatch('ui:lock-set');
     }
     render() {
-        if(this.isOn) {
-            this.$use.setAttribute('href', '#icon--lock--close');
-        } else {
-            this.$use.setAttribute('href', '#icon--lock--open');
-        }
+        this.$use?.setAttribute('href', this.isOn ? '#icon--lock--close' : '#icon--lock--open');
+        this.$button.setAttribute('aria-pressed', String(this.isOn));
+        if(this.$label) this.$label.textContent = this.isOn ? 'Holding' : 'Hold';
+        this.$button.title = this.isOn ?
+            'Holding: the workout no longer changes the mode or the target. Tap to follow the workout again.' :
+            'Hold: the workout stops changing the mode and the target';
     }
 }
 
@@ -805,7 +810,8 @@ class PowerTargetControl extends DataView {
     }
     onChange(e) {
         this.state = this.parse(e.target.value);
-        xf.dispatch(`ui:${this.effects.set}`, this.state);
+        // nofun: typed by the rider, like -/+ (db.js: their target until the next interval)
+        xf.dispatch('ui:power-target-input', this.state);
     }
     render() {
         this.$input.value = this.transform(this.state);

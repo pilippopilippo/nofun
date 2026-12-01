@@ -8,11 +8,11 @@ An indoor cycling app in the browser for structured workouts on a smart trainer 
 
 ## Ride
 
-Before riding, Ride shows the workout, the devices (connect with one tap) and Start; "Ride screen" shows the riding layout without starting. While riding: power and target, the zone band, interval time left with the interval's average power, normalized power and average cadence, cadence, heart rate and what comes next, always on one screen; the workout graph draws your power and cadence as you ride. At the end of the workout the ride ends by itself (the timer stops, no Stop needed). After Stop or the end: time, averages, energy, distance, the work intervals against their target, the FIT file and the Garmin Connect import.
+Before riding, Ride shows the workout, the devices (connect with one tap) and Start; "Ride screen" shows the riding layout without starting. While riding: power and target, the zone band, interval time left with the interval's average power, normalized power and average cadence, cadence, heart rate, elapsed and workout time left, and what comes next, always on one screen; the workout graph draws your power and cadence as you ride. In ERG, -/+ (or a typed target) during a workout is yours until the next interval (in FTP tests, until the next step); "↺ Workout" gives it back at once. Hold keeps the mode and the target for the rest of the ride, until released. At the end of the workout the ride ends by itself (the timer stops, no Stop needed). After Stop or the end: time, averages, energy, distance, the work intervals against their target, the FIT file and the Garmin Connect import.
 
 ## Library and You
 
-The menu is Plan · Ride · Library · You. Library has three tabs: Workouts (the list), Create (the editor: Save puts the workout in Workouts, under Yours; Download gives the .zwo) and Rides (your rides, then the report of this ride). While riding, Previous and Skip move one interval at a time.
+The menu is Plan · Ride · Library · You. Library has three tabs: Workouts (the list), Create (intervals with duration, power in watts or % of FTP, an optional ramp, cadence or slope; the profile and total time follow every change; Save puts the workout in Workouts, under Yours, as % of FTP so its watts follow your FTP; Download gives the .zwo) and Rides (your rides, then the report of this ride). While riding, Previous and Skip move one interval at a time.
 
 Library: search by name or type, filters (FTP tests, Auuki classics, yours), Upload .zwo, Create workout (the editor), and the workout you picked with Ride it. You: Profile first (name, weight, FTP, both FTP tests and their history, your data and backups), then Devices and options. Stop asks for confirmation inside the app.
 
