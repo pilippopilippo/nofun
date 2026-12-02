@@ -14,7 +14,8 @@ import { xf } from '../functions.js';
 import { models } from '../models/models.js';
 import { loadHistory } from '../profile.js';
 import { loadState, NONE } from '../plan.js';
-import { pauseSeconds } from '../auto-pause.js';
+import { pauseSeconds, CHOICES as PAUSE_CHOICES } from '../auto-pause.js';
+import { kindOf } from './library-views.js';
 
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const mmss = (seconds) => {
@@ -165,10 +166,22 @@ class NofunRideFlow extends HTMLElement {
         this.render();
     }
     onClick(event) {
+        // auto pause, chosen here before riding as in You (auto-pause.js)
+        const seconds = event.target.closest('[data-pause]')?.dataset.pause;
+        if(seconds !== undefined) {
+            xf.dispatch('sources', { autoPauseSeconds: Number(seconds), autoPause: Number(seconds) > 0 });
+            return;
+        }
         const action = event.target.closest('[data-action]')?.dataset.action;
         if(!action) return;
         if(action === 'start') { xf.dispatch('ui:watchStart'); xf.dispatch('ui:workoutStart'); }
         if(action === 'preview') this.show('riding');
+        // your own workout: straight to Create, to change it (editor.js)
+        if(action === 'edit' && this.workout?.id) {
+            xf.dispatch('nofun:workout-edit', this.workout.id);
+            xf.dispatch('ui:page-set', 'workouts');
+            xf.dispatch('action:nav', 'workouts:editor');
+        }
         if(action === 'connect') xf.dispatch(`ui:${event.target.closest('[data-for]').dataset.for}:switch`);
         if(action === 'download' && this.activityId) models.activity.download(this.activityId);
         if(action === 'plan') { this.show('ready'); xf.dispatch('ui:page-set', 'plan'); }
@@ -209,7 +222,10 @@ class NofunRideFlow extends HTMLElement {
                 <div class="nf-row">
                     <button type="button" class="nf-btn nf-primary nf-ride" data-action="start"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 4L18 11L6 18Z" fill="currentColor"></path></svg>Start</button>
                     <button type="button" class="nf-btn" data-action="preview">Ride screen</button>
+                    ${w?.id && kindOf(name) === 'yours' ? '<button type="button" class="nf-btn" data-action="edit">Edit workout</button>' : ''}
                 </div>
+                <div class="nf-pause-choice"><span class="nf-muted"><span class="nf-pause-long">Auto pause when you stop pedalling, after</span><span class="nf-pause-short">Auto pause after</span></span>
+                    <span class="nf-auto-pause" role="group" aria-label="Auto pause after you stop pedalling">${PAUSE_CHOICES.map((n) => `<button type="button" class="nf-chip" data-pause="${n}" aria-pressed="${n === this.pauseAfter}">${n ? `${n} s` : 'Off'}</button>`).join('')}</span></div>
                 <p class="nf-muted nf-small">${trainerOn ? 'In ERG, ride in the small chainring with a middle cog: the trainer has room to adjust.' : 'Connect the smart trainer first: without it nofun can only record time.'}</p>
             </section>
             <section class="nf-flow-side" aria-label="Devices">
@@ -220,7 +236,7 @@ class NofunRideFlow extends HTMLElement {
                     <ul>
                         <li>FTP ${this.ftp ? `${this.ftp} W` : '–'}, ${esc(ftpNote)}</li>
                         <li>Weight ${this.weight ? `${this.weight} kg` : '–'}</li>
-                        <li>${this.pauseAfter > 0 ? `Auto pause after ${this.pauseAfter} s without pedalling` : 'Auto pause off'} (You, Devices and options)</li>
+
                         <li>Calibrate the trainer with the Tacx app after moving the bike.</li>
                     </ul>
                 </div>

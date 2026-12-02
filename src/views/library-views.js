@@ -53,7 +53,8 @@ class NofunLibraryTools extends HTMLElement {
                     ${FILTERS.map(([id, label]) => `<button type="button" class="nf-chip" data-filter="${id}" aria-pressed="${id === 'all'}">${label}</button>`).join('')}
                 </div>
                 <p class="nf-lib-current" hidden><span class="nf-muted">Selected</span> <strong data-v="current"></strong>
-                    <button type="button" class="nf-btn nf-primary" data-action="ride">Ride it</button></p>
+                    <button type="button" class="nf-btn nf-primary" data-action="ride">Ride it</button>
+                    <button type="button" class="nf-btn" data-action="edit" hidden>Edit</button></p>
                 <p class="nf-muted nf-lib-empty" hidden>No workout matches.</p>
             </div>`;
         this.addEventListener('click', (e) => this.onClick(e), signal);
@@ -92,6 +93,8 @@ class NofunLibraryTools extends HTMLElement {
             this.apply();
             const name = workout?.meta?.name;
             this.querySelector('.nf-lib-current').hidden = !name;
+            // your own workout can be edited from here too
+            this.querySelector('.nf-lib-current [data-action="edit"]').hidden = !(name && kindOf(name) === 'yours');
             this.querySelector('[data-v="current"]').textContent = name ?? '';
         }, signal);
         // the list re-renders on its own (uploads, deletes): filter again
@@ -117,6 +120,10 @@ class NofunLibraryTools extends HTMLElement {
         if(action === 'upload') document.querySelector('#view--workouts-workouts input[type="file"], #workouts-page input[type="file"]')?.click();
         if(action === 'create') xf.dispatch('action:nav', 'workouts:editor');
         if(action === 'ride') xf.dispatch('ui:page-set', 'home');
+        if(action === 'edit' && this.selectedId) {
+            xf.dispatch('nofun:workout-edit', this.selectedId);
+            xf.dispatch('action:nav', 'workouts:editor');
+        }
     }
     setFilter(filter) {
         this.filter = filter;

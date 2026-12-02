@@ -518,8 +518,9 @@ a.nf-btn { text-decoration: none; }
 /* phones: the ready screen fits without scrolling */
 @media (max-width: 600px) {
     .nf-flow { padding: 12px 12px 16px; gap: 12px; }
-    .nf-flow-main { padding: 16px; gap: 8px; }
-    .nf-flow-profile { height: 9vh; }
+    .nf-flow-main { padding: 16px; gap: 6px; }
+    /* the profile a little lower: the auto pause line fits under Start */
+    .nf-flow-profile { height: 7vh; }
     .nf-flow .nf-ride { min-height: 52px; font-size: 1.5em; }
     .nf-device { padding: 8px 12px; }
     .nf-device .nf-muted { font-size: 14px; }
@@ -1030,3 +1031,16 @@ auto-pause.nf-option-choices { cursor: default; }
 nofun-ride-hero { position: relative; }
 .nf-paused { position: absolute; top: 8px; left: 50%; z-index: 3; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); margin: 0; padding: 8px 16px; border-radius: 999px; background: var(--nf-ss); color: var(--nf-ground); font: 600 16px 'Barlow', system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 4px 16px rgb(0 0 0 / 0.35); pointer-events: none; }
 .nf-paused[hidden] { display: none; }
+
+/* Ride, ready: auto pause chosen before riding (as in You) */
+.nf-pause-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.nf-pause-choice .nf-auto-pause { justify-content: flex-start; padding: 0; }
+.nf-pause-short { display: none; }
+/* phones: one line, the label short, the start screen still fits */
+@media (max-width: 600px) {
+    .nf-pause-choice { flex-wrap: nowrap; gap: 8px; font-size: 14px; }
+    .nf-pause-long { display: none; }
+    .nf-pause-short { display: inline; white-space: nowrap; }
+    .nf-pause-choice .nf-auto-pause { flex-wrap: nowrap; gap: 4px; }
+    .nf-pause-choice .nf-chip { min-height: 32px; padding: 0 9px; font-size: 14px; }
+}
