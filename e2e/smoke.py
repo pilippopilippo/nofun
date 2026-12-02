@@ -197,7 +197,7 @@ def main():
         @check('ride: the whole screen, no scrollbar, at every size')
         def _():
           try:
-            for width, height in [(1920, 969), (1366, 657), (1280, 900), (1024, 600), (390, 844), (844, 390)]:
+            for width, height in [(1920, 969), (1366, 657), (1280, 900), (1077, 1760), (1024, 600), (790, 1420), (700, 900), (390, 844), (844, 390)]:
                 page.set_viewport_size({'width': width, 'height': height})
                 page.wait_for_timeout(250)
                 problem = page.evaluate("""(() => {
@@ -222,7 +222,8 @@ def main():
                 side = width >= 500 and height <= 432
                 if not side:
                     bar = page.evaluate("document.querySelector('.fixed-bottom').getBoundingClientRect().height")
-                    assert bar <= (56 if width >= 900 or height <= 480 else 96) + 1, f'{width}x{height}: bottom bar {bar}px'
+                    # one row on every window from 640 px (maximized or not), two rows on phones
+                    assert abs(bar - (56 if width >= 640 or height <= 480 else 96)) <= 1, f'{width}x{height}: bottom bar {bar}px'
           finally:
             page.set_viewport_size({'width': 1280, 'height': 900})
             page.wait_for_timeout(250)
@@ -612,6 +613,23 @@ def main():
             page.evaluate("document.querySelector('.nf-stop-dialog [data-action=\"end\"]')?.click()")
             page.wait_for_timeout(500)
             page.evaluate("document.querySelector('nofun-ride-flow [data-action=\"new\"]')?.click()")
+        _()
+
+        @check('pages scroll only when what is on them needs it')
+        def _():
+          try:
+            go(page, 'Library')
+            for view in ['report', 'editor']:
+                tab(page, view)
+                for width, height in [(1280, 800), (790, 1420), (1077, 1760)]:
+                    page.set_viewport_size({'width': width, 'height': height})
+                    page.wait_for_timeout(250)
+                    extra = page.evaluate("document.scrollingElement.scrollHeight - innerHeight")
+                    assert extra <= 1, f'{view} at {width}x{height} scrolls {extra}px with nothing to show'
+          finally:
+            page.set_viewport_size({'width': 1280, 'height': 900})
+            page.wait_for_timeout(250)
+            tab(page, 'library')
         _()
 
         @check('settings: options and devices are there, More sensors opens')

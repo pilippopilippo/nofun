@@ -180,10 +180,13 @@ class NofunRideHero extends HTMLElement {
     }
     drawPower() {
         this.v.power.textContent = num(this.s.power);
+        // 4 digits (a sprint): a step smaller, so the power and its target stay side by side
+        this.v.power.classList.toggle('nf-long', this.s.power >= 999.5);
         this.drawBand();
     }
     drawTarget() {
         const { mode, target, slope, resistance, range } = this.s;
+        this.v.target.classList.remove('nf-long');
         if(mode === MODE_SLOPE) {
             this.v['target-label'].textContent = 'Slope';
             this.v.target.textContent = `${Number(slope ?? 0).toFixed(1)}%`;
@@ -196,6 +199,7 @@ class NofunRideHero extends HTMLElement {
             const { own, hold } = this.s;
             this.v['target-label'].textContent = hold ? 'Held' : own > 0 ? 'Your target' : 'Target';
             this.v.target.textContent = target > 0 ? `${Math.round(target)} W` : '–';
+            this.v.target.classList.toggle('nf-long', target >= 999.5);
             this.v['target-note'].textContent = range ? 'ERG · inside the zone' : (target > 0 ? 'ERG' : '');
         }
         this.drawFollow();
