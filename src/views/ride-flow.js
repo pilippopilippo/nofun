@@ -14,6 +14,7 @@ import { xf } from '../functions.js';
 import { models } from '../models/models.js';
 import { loadHistory } from '../profile.js';
 import { loadState, NONE } from '../plan.js';
+import { pauseSeconds } from '../auto-pause.js';
 
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const mmss = (seconds) => {
@@ -82,6 +83,7 @@ class NofunRideFlow extends HTMLElement {
         xf.sub('db:workout', (workout) => { this.workout = workout; if(this.status === 'stopped' && this.view !== 'done') this.show('ready'); }, signal);
         xf.sub('db:ftp', (ftp) => { this.ftp = ftp; if(this.view === 'ready') this.render(); }, signal);
         xf.sub('db:weight', (weight) => { this.weight = weight; }, signal);
+        xf.sub('db:sources', (sources) => { this.pauseAfter = pauseSeconds(sources); if(this.view === 'ready') this.render(); }, signal);
         // live values, only while riding: Auuki resets them right after Stop
         const live = (event, key) => xf.sub(event, (v) => { if(this.status !== 'stopped') this.live[key] = v; }, signal);
         live('db:power', 'power');
@@ -218,6 +220,7 @@ class NofunRideFlow extends HTMLElement {
                     <ul>
                         <li>FTP ${this.ftp ? `${this.ftp} W` : '–'}, ${esc(ftpNote)}</li>
                         <li>Weight ${this.weight ? `${this.weight} kg` : '–'}</li>
+                        <li>${this.pauseAfter > 0 ? `Auto pause after ${this.pauseAfter} s without pedalling` : 'Auto pause off'} (You, Devices and options)</li>
                         <li>Calibrate the trainer with the Tacx app after moving the bike.</li>
                     </ul>
                 </div>

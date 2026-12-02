@@ -69,6 +69,7 @@ function scale(range, target) {
 }
 
 const TEMPLATE = `
+    <p class="nf-paused" data-v="paused" role="status" hidden></p>
     <section class="nf-hero" aria-label="Riding">
         <div class="nf-hero-card nf-hero-power">
             <div class="nf-hero-row">
@@ -129,7 +130,7 @@ class NofunRideHero extends HTMLElement {
             power: 0, target: 0, mode: MODE_ERG, slope: 0, resistance: 0, range: null, ftp: 0,
             workout: null, intervalIndex: 0, lapTime: NaN,
             power1s: 0, watchStatus: 'stopped', lapSamples: [],
-            own: 0, hold: false, workoutTarget: 0, workoutStatus: 'stopped',
+            own: 0, hold: false, workoutTarget: 0, workoutStatus: 'stopped', autoPaused: false,
         };
         const on = (event, key, after) => xf.sub(event, (value) => { this.s[key] = value; after.call(this); }, signal);
         on('db:power3s', 'power', this.drawPower);
@@ -152,7 +153,8 @@ class NofunRideHero extends HTMLElement {
         // normalized power of this interval: one sample a second while the timer runs, a new
         // interval (or a lap) starts again, like the interval average
         xf.sub('db:power1s', (v) => { this.s.power1s = v; }, signal);
-        xf.sub('db:watchStatus', (v) => { this.s.watchStatus = v; this.drawLeft(); }, signal);
+        xf.sub('db:watchStatus', (v) => { this.s.watchStatus = v; this.drawLeft(); this.drawPaused(); }, signal);
+        on('nofun:auto-paused', 'autoPaused', this.drawPaused);
         xf.sub('watch:lap', () => { this.s.lapSamples = []; this.drawNp(); }, signal);
         xf.sub('db:cadence', (v) => { this.v.cadence.textContent = num(v); }, signal);
         xf.sub('db:cadenceTarget', (v) => { this.v['cadence-target'].textContent = v > 0 ? `Target ${Math.round(v)}` : ''; }, signal);
@@ -210,6 +212,12 @@ class NofunRideHero extends HTMLElement {
         const watts = workoutTarget > 0 ? `${Math.round(workoutTarget)} W` : '';
         this.v.follow.textContent = watts ? `↺ Workout ${watts}` : '↺ Follow the workout';
         this.v.follow.setAttribute('aria-label', `Back to the workout's target${watts ? `, ${watts}` : ''}${hold ? ' (ends Hold)' : ''}`);
+    }
+    // paused: by auto pause (it goes on when you pedal) or by you (▶ to go on)
+    drawPaused() {
+        const paused = this.s.watchStatus === 'paused';
+        this.v.paused.hidden = !paused;
+        if(paused) this.v.paused.textContent = this.s.autoPaused ? 'Paused: you stopped pedalling · pedal to go on' : 'Paused · ▶ to go on';
     }
     // the whole workout: what is left of it (the total before the start; nothing on a free ride)
     drawLeft() {

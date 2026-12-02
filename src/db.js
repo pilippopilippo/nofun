@@ -357,6 +357,21 @@ xf.reg('ui:workout:upload', async function(files, db) {
     }
 
 });
+// nofun: Create, editing one of yours: the new version takes its place (same id, same spot in
+// the list); the workout picked for Ride is the new one too, unless a ride is on
+xf.reg('ui:workout:replace', ({ id, zwo }, db) => {
+    const workout = models.workout.parse(zwo);
+    if(!db.workouts.some((w) => w.id === id)) {
+        // deleted while it was being edited: it comes back as a new one
+        models.workouts.add(db.workouts, workout);
+        xf.dispatch('db:workouts', db);
+        return;
+    }
+    workout.id = id;
+    db.workouts = db.workouts.map((w) => (w.id === id ? workout : w));
+    models.workouts.save(workout);
+    if(db.workout?.id === id && equals(db.watchStatus, 'stopped')) db.workout = workout;
+});
 xf.reg('watch:stopped', (_, db) => {
     try {
         models.activity.createFromCurrent(db);

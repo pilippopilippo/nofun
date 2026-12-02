@@ -636,7 +636,9 @@ workout-text-event { font-family: 'Barlow', system-ui, sans-serif; font-size: 18
 }
 #view--workouts-workouts .workout--name { font: 600 19px var(--nf-display); }
 #view--workouts-workouts .workout--type, #view--workouts-workouts .workout--duration { color: var(--nf-muted); font: 500 15px 'Barlow', system-ui, sans-serif; }
-#view--workouts-workouts .nf-card-ride { display: flex; margin: 8px 16px 12px auto; min-width: 96px; }
+#view--workouts-workouts .nf-card-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 8px 16px 12px; }
+#view--workouts-workouts .nf-card-ride { display: flex; min-width: 96px; }
+#view--workouts-workouts .nf-card-edit { display: flex; min-width: 80px; }
 #view--workouts-workouts workout-item.nf-selected .nf-card-ride::before { content: '✓ '; }
 /* Auuki's Delete panel sits over the right side of every card even when hidden: it only takes
    taps once the card's options are open */
@@ -992,3 +994,15 @@ workout-graph .nf-trace-key-cadence::before { background: var(--nf-cadence); }
     .nf-cr-actions .nf-cr-spacer { display: none; }
     .nf-cr-actions .nf-btn { flex: 1 1 auto; }
 }
+
+/* ---- You: Auto Pause, how many seconds without pedalling (auto-pause.js) ---- */
+.option--name:has(.nf-option-note) { padding: 10px 0; line-height: 1.3; }
+.option--name .nf-option-note { display: block; color: var(--nf-muted); font-size: 13px; line-height: 1.3; }
+auto-pause.nf-option-choices { cursor: default; }
+.nf-auto-pause { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding: 6px 0; }
+.nf-auto-pause .nf-chip { min-height: 36px; padding: 0 12px; }
+
+/* ---- Ride: paused, and why (auto-pause.js, ride-views.js) ---- */
+nofun-ride-hero { position: relative; }
+.nf-paused { position: absolute; top: 8px; left: 50%; z-index: 3; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); margin: 0; padding: 8px 16px; border-radius: 999px; background: var(--nf-ss); color: var(--nf-ground); font: 600 16px 'Barlow', system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 4px 16px rgb(0 0 0 / 0.35); pointer-events: none; }
+.nf-paused[hidden] { display: none; }

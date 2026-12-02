@@ -424,6 +424,21 @@ def main():
             assert page.get_attribute('nofun-library-tools [data-filter="yours"]', 'aria-pressed') == 'true'
             shown = page.evaluate("[...document.querySelectorAll('workout-item')].filter(e => getComputedStyle(e).display !== 'none').map(e => e.querySelector('.workout--name').textContent.trim())")
             assert 'E2E created' in shown, shown
+            # edit it: Edit on its card opens it in Create; Save changes puts it in its place
+            card = 'workout-item:has(.workout--name:text-is("E2E created"))'
+            assert page.locator('workout-item:has(.workout--name:text-is("Ramp test")) .nf-card-edit').count() == 0, 'an FTP test can be edited'
+            page.locator(f'{card} .workout--summary').click()
+            page.locator(f'{card} .nf-card-edit').dispatch_event('pointerup')
+            page.wait_for_timeout(400)
+            assert page.inner_text(f'{ed} .nf-editor-head h2') == 'Edit “E2E created”', page.inner_text(f'{ed} .nf-editor-head h2')
+            powers = page.evaluate(f"[...document.querySelectorAll('{ed} [name=power]')].map(e => e.value)")
+            assert powers == ['200', '150'], f'the saved intervals did not come back: {powers}'
+            page.fill(f'{ed} [name="name"]', 'E2E edited')
+            page.fill(f'{ed} [data-row="1"] [name="power"]', '160')
+            click(page, f'{ed} [data-action="save"]')
+            page.wait_for_timeout(800)
+            shown = page.evaluate("[...document.querySelectorAll('workout-item')].filter(e => getComputedStyle(e).display !== 'none').map(e => e.querySelector('.workout--name').textContent.trim())")
+            assert 'E2E edited' in shown and 'E2E created' not in shown, f'Save changes did not replace it: {shown}'
             click(page, 'nofun-library-tools [data-filter="all"]')
             tab(page, 'report')
             assert page.locator('#view--workouts-report activity-list').count() == 1, 'your rides are not in Rides'
@@ -562,6 +577,35 @@ def main():
             left, elapsed = v('workout-left'), v('elapsed')
             assert left.startswith('0:') and 25 < int(left[2:]) < 45 and elapsed != '0:00', (left, elapsed)
           finally:
+            page.click('#watch-pause', force=True)
+            page.click('#watch-stop', force=True)
+            page.wait_for_timeout(200)
+            page.evaluate("document.querySelector('.nf-stop-dialog [data-action=\"end\"]')?.click()")
+            page.wait_for_timeout(500)
+            page.evaluate("document.querySelector('nofun-ride-flow [data-action=\"new\"]')?.click()")
+        _()
+
+        @check('auto pause: stop pedalling for 5 s and the ride pauses, pedal and it goes on')
+        def _():
+          feed = lambda c, w: page.evaluate(f"(() => {{ clearInterval(window.__e2eFeed); window.__e2eFeed = setInterval(() => {{ window.dispatchEvent(new CustomEvent('cadence', {{detail: {{data: {c}}}}})); window.dispatchEvent(new CustomEvent('power', {{detail: {{data: {w}}}}})); }}, 500); }})()")
+          state = lambda: page.evaluate("(() => { const b = document.querySelector('nofun-ride-hero [data-v=paused]'); return [document.querySelector('nofun-ride-flow').status, b.hidden ? '' : b.textContent]; })()")
+          try:
+            go(page, 'You')
+            click(page, '#link--settings-settings')
+            assert page.get_attribute('auto-pause [data-seconds="5"]', 'aria-pressed') == 'true', 'auto pause is not on, after 5 s, by default'
+            go(page, 'Ride')
+            feed(90, 150)
+            page.evaluate("document.querySelector('nofun-ride-flow [data-action=\"start\"]')?.click()")
+            page.wait_for_timeout(2500)
+            assert state() == ['started', ''], state()
+            feed(0, 130)  # stopped pedalling: the flywheel still shows watts
+            page.wait_for_timeout(6500)
+            assert state()[0] == 'paused' and 'stopped pedalling' in state()[1], f'no auto pause: {state()}'
+            feed(88, 160)
+            page.wait_for_timeout(2000)
+            assert state() == ['started', ''], f'pedalling did not go on: {state()}'
+          finally:
+            page.evaluate("clearInterval(window.__e2eFeed)")
             page.click('#watch-pause', force=True)
             page.click('#watch-stop', force=True)
             page.wait_for_timeout(200)

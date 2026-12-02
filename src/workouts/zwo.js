@@ -650,7 +650,9 @@ function Head(args = {}) {
     const defaults = {
         author:      'Unknown',
         name:        'Custom',
-        description: 'Custom',
+        // nofun: a workout without a description has none (it read "Custom", shown on its
+        // card and brought back into Create when editing)
+        description: '',
         category:    'Custom',
         subcategory: '',
         sportType:   'bike',

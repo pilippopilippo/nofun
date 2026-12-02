@@ -7,7 +7,9 @@
 // the editor shows both, watts and %.
 //
 // Save puts it in Workouts (under Yours) through the same path as an uploaded .zwo; Download
-// gives the .zwo. The profile and the total time follow every change.
+// gives the .zwo. The profile and the total time follow every change. Edit, on one of your
+// workouts in Library, opens it here: Save changes puts the new version in its place, Save as
+// new keeps both.
 //
 // Auuki's editor asked for power in % only (typing 150 meant 150 %), started every interval
 // at 0 %, removed only the last interval whatever was selected, and its Save kept the
@@ -141,6 +143,47 @@ function toZwo(workout) {
     return zwo.write(zwo.fromInterval(workout));
 }
 
+// ------------------------------------------------------------------------------- editing
+// a workout of the library can be edited when every step has a duration (not a course)
+function isEditable(workout) {
+    const intervals = workout?.intervals;
+    return Array.isArray(intervals) && intervals.length > 0 &&
+        intervals.every((i) => i?.duration > 0 && i.steps?.length && i.steps.every((st) => st.duration > 0));
+}
+
+// an interval read from a .zwo -> a row: one step is steady, several go from the first power
+// to the last (a ramp); a slope that is not a flat free ride wins over power, as when riding;
+// watts written in the file (Power="180") become a share of the FTP
+function intervalToRow(interval, ftp) {
+    const steps = interval.steps;
+    const first = steps[0];
+    const last = steps[steps.length - 1];
+    const share = (p) => (!Number.isFinite(p) ? NaN : p > 9 ? (ftp > 0 ? round(p / ftp) : NaN) : p);
+    const row = { duration: interval.duration, power: NaN, ramp: null, cadence: null, slope: null };
+    if(first.cadence > 0) row.cadence = Math.round(first.cadence);
+    if(Number.isFinite(first.slope) && (first.slope !== 0 || !(first.power > 0))) {
+        row.slope = first.slope;
+        return row;
+    }
+    row.power = share(first.power ?? 0);
+    const end = share(last.power);
+    if(steps.length > 1 && Number.isFinite(end) && end !== row.power) row.ramp = end;
+    return row;
+}
+
+// { meta, rows, messages: whether its text messages would be lost on save }
+function workoutToEditable(workout, ftp) {
+    return {
+        meta: {
+            name: workout.meta?.name ?? '',
+            category: workout.meta?.category ?? '',
+            description: workout.meta?.description ?? '',
+        },
+        rows: workout.intervals.map((interval) => intervalToRow(interval, ftp)),
+        messages: workout.intervals.some((i) => i.steps.some((st) => st.messages?.length)),
+    };
+}
+
 // ------------------------------------------------------------------------------- view
 function loadUnit() {
     try { return localStorage.getItem(UNIT_KEY); } catch(e) { return null; }
@@ -155,8 +198,13 @@ class WorkoutEditor extends HTMLElement {
         const signal = { signal: this.abortController.signal };
         this.ftp = 0;
         this.unit = loadUnit() ?? 'w';
+        this.library = [];
         this.fresh();
         this.render();
+
+        // Library: Edit on one of your workouts (library-views.js)
+        xf.sub('db:workouts', (workouts) => { this.library = workouts ?? []; }, signal);
+        xf.sub('nofun:workout-edit', (id) => this.edit(id), signal);
 
         xf.sub('db:ftp', (ftp) => {
             this.ftp = ftp > 0 ? ftp : 0;
@@ -175,6 +223,29 @@ class WorkoutEditor extends HTMLElement {
     fresh() {
         this.meta = { name: '', category: '', description: '' };
         this.rows = [{ ...DEFAULT_ROW }];
+        this.editing = null;      // { id, name, messages } while editing a saved workout
+    }
+    edit(id) {
+        const workout = this.library.find((w) => w.id === id);
+        if(!workout) return;
+        if(!isEditable(workout)) {
+            this.fresh();
+            this.render();
+            this.say(`“${workout.meta?.name ?? 'This workout'}” is a course, not intervals: it can't be edited here.`, true);
+            return;
+        }
+        const { meta, rows, messages } = workoutToEditable(workout, this.ftp);
+        this.meta = meta;
+        this.rows = rows;
+        this.editing = { id, name: meta.name, messages };
+        this.render();
+        window.scrollTo({ top: 0 });
+    }
+    say(text, error = false) {
+        const message = this.querySelector('[data-v="message"]');
+        if(!message) return;
+        message.textContent = text;
+        message.className = error ? 'nf-cr-message nf-cr-error' : 'nf-cr-message';
     }
     shownUnit() {
         return this.ftp > 0 ? this.unit : 'pct';
@@ -239,16 +310,18 @@ class WorkoutEditor extends HTMLElement {
             this.renderRows(index + 1, 'down');
         }
         if(action === 'save') this.save();
+        if(action === 'save-new') this.save({ asNew: true });
         if(action === 'download') this.download();
-        // Start over throws the intervals away: a second tap within 4 s confirms it
+        // Start over (Stop editing) throws the changes away: a second tap within 4 s confirms it
         if(action === 'clear') {
             if(button.dataset.armed !== 'true') {
+                const label = button.textContent;
                 button.dataset.armed = 'true';
-                button.textContent = 'Tap again to clear';
+                button.textContent = this.editing ? 'Tap again to discard' : 'Tap again to clear';
                 clearTimeout(this.clearTimer);
                 this.clearTimer = setTimeout(() => {
                     button.dataset.armed = 'false';
-                    button.textContent = 'Start over';
+                    button.textContent = label;
                 }, 4000);
                 return;
             }
@@ -278,18 +351,22 @@ class WorkoutEditor extends HTMLElement {
         }
         return buildWorkout({ ...this.meta, rows: this.rows });
     }
-    save() {
+    // a new workout, or (editing) the new version in place of the old one
+    save({ asNew = false } = {}) {
         const workout = this.checked();
         if(!workout) return;
-        const file = new File([toZwo(workout)], `${workout.meta.name}.zwo`, { type: 'application/xml' });
-        xf.dispatch('ui:workout:upload', [file]);
+        const text = toZwo(workout);
+        const replacing = this.editing && !asNew ? this.editing.id : null;
+        if(replacing) {
+            xf.dispatch('ui:workout:replace', { id: replacing, zwo: text });
+        } else {
+            xf.dispatch('ui:workout:upload', [new File([text], `${workout.meta.name}.zwo`, { type: 'application/xml' })]);
+        }
         // Library goes back to Workouts and shows Yours (library-views.js)
         xf.dispatch('nofun:workout-saved', workout.meta.name);
         this.fresh();
         this.render();
-        const message = this.querySelector('[data-v="message"]');
-        message.textContent = `“${workout.meta.name}” is in your Workouts.`;
-        message.className = 'nf-cr-message';
+        this.say(replacing ? `“${workout.meta.name}” is updated in your Workouts.` : `“${workout.meta.name}” is in your Workouts.`);
     }
     download() {
         const workout = this.checked();
@@ -300,9 +377,11 @@ class WorkoutEditor extends HTMLElement {
     // ----------------------------------------------------------------- render
     render() {
         this.innerHTML = `
-            <header class="nf-editor-head">
+            <header class="nf-editor-head">${this.editing ? `
+                <h2 class="nf-h1">Edit “${esc(this.editing.name || 'My workout')}”</h2>
+                <p class="nf-muted">Save changes puts the new version in its place in your Workouts; Save as new keeps both.${this.editing.messages ? ' Its text messages are not kept when you save.' : ''}</p>` : `
                 <h2 class="nf-h1">Create a workout</h2>
-                <p class="nf-muted">Add its intervals, then Save: it goes to your Workouts, under Yours. Download gives the .zwo file.</p>
+                <p class="nf-muted">Add its intervals, then Save: it goes to your Workouts, under Yours. To change one you saved: Edit on it, in Workouts. Download gives the .zwo file.</p>`}
             </header>
             <div class="nf-cr">
                 <div class="nf-cr-meta">
@@ -330,9 +409,11 @@ class WorkoutEditor extends HTMLElement {
                 <div class="nf-cr-actions">
                     <button type="button" class="nf-btn" data-action="add">+ Add interval</button>
                     <span class="nf-cr-spacer"></span>
-                    <button type="button" class="nf-btn" data-action="clear">Start over</button>
-                    <button type="button" class="nf-btn" data-action="download">Download .zwo</button>
-                    <button type="button" class="nf-btn nf-primary" data-action="save">Save to Workouts</button>
+                    <button type="button" class="nf-btn" data-action="clear">${this.editing ? 'Stop editing' : 'Start over'}</button>
+                    <button type="button" class="nf-btn" data-action="download">Download .zwo</button>${this.editing ? `
+                    <button type="button" class="nf-btn" data-action="save-new">Save as new</button>
+                    <button type="button" class="nf-btn nf-primary" data-action="save">Save changes</button>` : `
+                    <button type="button" class="nf-btn nf-primary" data-action="save">Save to Workouts</button>`}
                 </div>
                 <p class="nf-cr-message" data-v="message" role="status" aria-live="polite"></p>
             </div>`;
@@ -427,4 +508,5 @@ customElements.define('workout-editor', WorkoutEditor);
 export {
     WorkoutEditor, parseDuration, formatDuration, parsePower, formatPower, otherUnit,
     parseNumber, rowToInterval, rowErrors, buildWorkout, toZwo,
+    isEditable, intervalToRow, workoutToEditable,
 };

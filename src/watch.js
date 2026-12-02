@@ -29,9 +29,6 @@ class Watch {
         this.textEvent         = '';
         this.workoutType       = "workout";
         this.autoStartCounter  = 3;
-        this.autoPauseCounter  = 0;
-        this.hasBeenAutoPaused = false;
-        this.autoPause         = true;
         this.autoStart         = true;
         this.init();
     }
@@ -67,8 +64,8 @@ class Watch {
             self.textEvents = flattenMessages(self.intervals);
             if(workout.meta.category?.toLowerCase().includes("test")) {
                 self.workoutType = "test";
-                // force turn off auto pausing for Test Category workouts
-                xf.dispatch(`sources`, {autoPause: false});
+                // nofun: Auuki turned auto pause off here, in the settings, for good; auto-pause.js
+                // leaves FTP tests alone without touching the setting
             } else {
                 self.workoutType = "workout";
             }
@@ -104,28 +101,11 @@ class Watch {
         return this.state;
     }
     onSources(value) {
-        this.autoPause = value.autoPause ?? this.autoPause;
         this.autoStart = value.autoStart ?? this.autoStart;
     }
+    // nofun: auto pause is auto-pause.js (cadence or power, every second, the delay set in You);
+    // auto start stays here
     onPower1s(power) {
-        if(this.autoPause) {
-            if(power === 0 && this.isStarted()) {
-                this.autoPauseCounter += 1;
-            } else {
-                this.autoPauseCounter = 0;
-            }
-
-            if(this.autoPauseCounter >= 4) {
-                this.autoPauseCounter = 0;
-                xf.dispatch(`ui:watchPause`);
-                this.hasBeenAutoPaused = true;
-            }
-
-            if(power > 40 && this.hasBeenAutoPaused) {
-                xf.dispatch(`ui:watchResume`);
-            }
-        }
-
         if(this.autoStart && this.isStopped()) {
             // check
             if(this.autoStartCounter < 0) return;
@@ -223,8 +203,6 @@ class Watch {
                 timestamp: Date.now(),
                 type: EventType.start,
             });
-
-            this.hasBeenAutoPaused = false;
         }
     }
     pause() {
