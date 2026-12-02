@@ -441,38 +441,68 @@ xf.reg('watch:stepTime',       (time, db) => db.stepTime         = time);
 xf.reg('watch:workoutTextEvent', (message, db) => {
     db.workoutTextEvent = message;
 });
-xf.reg('watch:intervalIndex', (index, db) => db.intervalIndex    = index);
+// nofun: a new interval follows the workout again: the ERG target the rider set with -/+
+// held only until here (see applyStep)
+xf.reg('watch:intervalIndex', (index, db) => {
+    db.powerOverride = 0;
+    db.intervalIndex = index;
+});
 xf.reg('watch:stepIndex',     (index, db) => {
-    db.stepIndex         = index;
-    const intervalIndex  = db.intervalIndex;
-    const powerTarget    = db.workout.intervals[intervalIndex].steps[index].power;
-    const slopeTarget    = db.workout.intervals[intervalIndex].steps[index].slope;
-    const cadenceTarget  = db.workout.intervals[intervalIndex].steps[index].cadence;
-    const distanceTarget = db.workout.intervals[intervalIndex].steps[index].distance;
+    db.stepIndex = index;
+    // in an FTP test the protocol leads: a target set with -/+ lasts until the next step (the
+    // ramp test's ramp is one interval of 1-minute steps: held to the interval, a + would stop
+    // the ramp and spoil the test)
+    if(isTest(db.workout)) db.powerOverride = 0;
+    applyStep(db);
+});
+const isTest = (workout) => Boolean(workout?.meta?.category?.toLowerCase().includes('test'));
+// "Back to the workout": the rider gives the targets back (the hero's button, Hold off)
+xf.reg('nofun:follow-workout', (_, db) => {
+    db.lock = false;
+    db.powerOverride = 0;
+    if(equals(db.workoutStatus, 'started')) applyStep(db);
+});
 
-    if(exists(slopeTarget)) {
-        xf.dispatch('ui:slope-target-set', slopeTarget);
+// what the workout asks for at a step: power in watts (undefined: none), slope, cadence,
+// distance
+function stepTargets(step, ftp) {
+    return {
+        power:    exists(step?.power) ? models.ftp.toAbsolute(step.power, ftp) : undefined,
+        slope:    step?.slope,
+        cadence:  step?.cadence,
+        distance: step?.distance,
+    };
+}
+
+// The workout sets the targets of its step, unless the rider took them over:
+// - Hold (db.lock): the workout changes neither the mode nor the targets, until released
+// - an ERG target set with -/+ (db.powerOverride) holds until the next interval
+// The cadence target is always the workout's: it only tells the rider.
+function applyStep(db) {
+    const step = db.workout?.intervals?.[db.intervalIndex]?.steps?.[db.stepIndex];
+    if(!exists(step)) return;
+    const target = stepTargets(step, db.ftp);
+    db.workoutPowerTarget = target.power ?? 0;
+
+    xf.dispatch('ui:cadence-target-set', exists(target.cadence) ? target.cadence : 0);
+    if(exists(target.distance)) {
+        xf.dispatch('ui:distance-target-set', target.distance);
+    }
+    if(db.lock) return;
+
+    if(exists(target.slope)) {
+        xf.dispatch('ui:slope-target-set', target.slope);
         if(!equals(db.mode, ControlMode.sim)) {
             xf.dispatch('ui:mode-set', ControlMode.sim);
         }
     }
-    if(exists(distanceTarget)) {
-        xf.dispatch('ui:distance-target-set', distanceTarget);
+    if(db.powerOverride > 0) return;
+
+    xf.dispatch('ui:power-target-set', target.power ?? 0);
+    if(exists(target.power) && !exists(target.slope) && !equals(db.mode, ControlMode.erg)) {
+        xf.dispatch('ui:mode-set', ControlMode.erg);
     }
-    if(exists(cadenceTarget)) {
-        xf.dispatch('ui:cadence-target-set', cadenceTarget);
-    } else {
-        xf.dispatch('ui:cadence-target-set', 0);
-    }
-    if(exists(powerTarget)) {
-        xf.dispatch('ui:power-target-set', models.ftp.toAbsolute(powerTarget, db.ftp));
-        if(!exists(slopeTarget) && !equals(db.mode, ControlMode.erg)) {
-            xf.dispatch('ui:mode-set', ControlMode.erg);
-        }
-    } else {
-        xf.dispatch('ui:power-target-set', 0);
-    }
-});
+}
 xf.reg('workout:started', (x, db) => db.workoutStatus = 'started');
 xf.reg('workout:stopped', (x, db) => db.workoutStatus = 'stopped');
 xf.reg('workout:done',    (x, db) => db.workoutStatus = 'done');
@@ -577,4 +607,4 @@ function messageAt(textEvents, second) {
 
 const watch = new Watch();
 
-export { watch };
+export { watch, stepTargets, applyStep };

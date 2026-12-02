@@ -72,9 +72,9 @@ class NofunLibraryTools extends HTMLElement {
             xf.dispatch('ui:workout:select', item.id);
             if(e.target.closest('.nf-card-ride')) xf.dispatch('ui:page-set', 'home');
         }, signal);
-        // after Save in Create: back to Workouts, showing Yours, where the new one is
-        document.addEventListener('pointerup', (e) => {
-            if(!e.target.closest('.editor--save')) return;
+        // after Save in Create (only once it saved: editor.js checks the intervals first): back
+        // to Workouts, showing Yours, where the new one is
+        xf.sub('nofun:workout-saved', () => {
             setTimeout(() => {
                 xf.dispatch('action:nav', 'workouts:workouts');
                 this.setFilter('yours');

@@ -1064,6 +1064,10 @@ function Session(args = {}) {
         db.resistanceTarget = 0;
         db.slopeTarget = 0;
         db.powerTarget = 0;
+        // nofun: a new ride follows the workout
+        db.lock = false;
+        db.powerOverride = 0;
+        db.workoutPowerTarget = 0;
         db.position_lat = 0;
         db.position_long = 0;
         db.altitude = virtualState.altitude;

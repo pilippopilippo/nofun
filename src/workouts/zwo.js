@@ -427,9 +427,10 @@ function Warmup(args = {}) {
         const cadenceLow  = element.CadenceLow;
         const cadenceHigh = element.CadenceHigh;
 
-        const stepsCount = parseInt(duration / timeDx);
-        const powerDx    = (powerHigh - powerLow) / (stepsCount - 1);
-        const cadenceDx  = (cadenceHigh - cadenceLow) / (stepsCount - 1);
+        // nofun: at least one step; a ramp of one step has no slope to divide by
+        const stepsCount = Math.max(1, parseInt(duration / timeDx));
+        const powerDx    = stepsCount > 1 ? (powerHigh - powerLow) / (stepsCount - 1) : 0;
+        const cadenceDx  = stepsCount > 1 ? (cadenceHigh - cadenceLow) / (stepsCount - 1) : 0;
 
         let steps       = [];
         let stepPower   = powerLow;
@@ -451,6 +452,7 @@ function Warmup(args = {}) {
             step.power = toFixed(step.power, 2);
             return step;
         });
+        lastStepTakesTheRest(fixedSteps, duration);
 
         return first(assignMessages([{
             duration: duration,
@@ -468,11 +470,23 @@ function Warmup(args = {}) {
 
         if(exists(start.power)) res.PowerLow = start.power;
         if(exists(end.power))   res.PowerHigh = end.power;
+        if(exists(start.cadence)) res.Cadence = start.cadence;
 
         return res;
     }
 
     return Element(spec);
+}
+
+// nofun: steps of timeDx seconds left the end of a ramp out when its duration was not a
+// multiple of timeDx (a 65 s ramp ended after 60 s, its interval time still showing 5 s): the
+// last step takes the seconds that are left
+function lastStepTakesTheRest(steps, duration) {
+    const lastStep = last(steps);
+    if(!exists(lastStep) || !(duration > 0)) return steps;
+    const used = steps.reduce((sum, step) => sum + step.duration, 0);
+    if(used < duration) lastStep.duration += duration - used;
+    return steps;
 }
 
 function Cooldown(args = {}) {
@@ -494,15 +508,16 @@ function Cooldown(args = {}) {
         const duration  = element.Duration;
         const powerLow  = element.PowerHigh;
         const powerHigh = element.PowerLow;
+        const cadence   = element.Cadence;
 
-        const stepsCount = parseInt(duration / timeDx);
-        const powerDx    = (powerHigh - powerLow) / (stepsCount - 1);
+        const stepsCount = Math.max(1, parseInt(duration / timeDx));
+        const powerDx    = stepsCount > 1 ? (powerHigh - powerLow) / (stepsCount - 1) : 0;
 
         let steps     = [];
         let stepPower = powerHigh;
 
         for(let i = 0; i < stepsCount; i++) {
-            steps.push({duration: timeDx, power: stepPower});
+            steps.push(exists(cadence) ? {duration: timeDx, power: stepPower, cadence} : {duration: timeDx, power: stepPower});
             stepPower = (stepPower - powerDx);
         }
 
@@ -510,6 +525,7 @@ function Cooldown(args = {}) {
             step.power = toFixed(step.power, 2);
             return step;
         });
+        lastStepTakesTheRest(fixedSteps, duration);
 
         return first(assignMessages([{
             duration: duration,
@@ -527,6 +543,7 @@ function Cooldown(args = {}) {
 
         if(exists(start.power)) res.PowerLow = start.power;
         if(exists(end.power))   res.PowerHigh  = end.power;
+        if(exists(start.cadence)) res.Cadence = start.cadence;
 
         return res;
     }
@@ -585,8 +602,9 @@ function SteadyState(args = {}) {
             step = Step(element);
         }
         else {
+            // nofun: a step with a slope and no power kept power 0 but lost its slope
             element.Power = 0;
-            element.Slope = 0;
+            if(!exists(element.Slope)) element.Slope = 0;
             step = Step(element);
         }
 
@@ -770,13 +788,12 @@ function Body() {
             var steps = intervals[i].steps;
             var node = {};
 
-            if(isRamp(steps)) {
-                if(isRampUp(steps)) {
-                    node = Elements.Warmup.fromInterval(interval);
-                } else
-                if(isRampDown(steps)) {
-                    node = Elements.Cooldown.fromInterval(interval);
-                }
+            // nofun: several steps with the same power at both ends (no ramp) wrote an
+            // empty, unknown element; they are a steady state
+            if(isRamp(steps) && isRampUp(steps)) {
+                node = Elements.Warmup.fromInterval(interval);
+            } else if(isRamp(steps) && isRampDown(steps)) {
+                node = Elements.Cooldown.fromInterval(interval);
             } else {
                 node = Elements.SteadyState.fromInterval(interval);
             }
