@@ -1,4 +1,5 @@
 import { sensorsInLaps } from '../ride-format.js';
+import { pauseSeconds, CHOICES as AUTO_PAUSE_CHOICES } from '../auto-pause.js';
 import { xf, exists, existance, validate, equals, isNumber, last, empty, avg, toFixed, formatDate, } from '../functions.js';
 import { formatTime } from '../utils.js';
 import { models } from '../models/models.js';
@@ -1679,12 +1680,13 @@ class VirtualStateSource extends DataView {
 customElements.define('virtual-state-source', VirtualStateSource);
 
 
-class AutoPause extends DataView {
+// Auuki's On/Off switch of a source setting (Auto Start)
+class SourceToggle extends DataView {
     postInit() {
         this.effect  = 'sources';
-        this.key     = 'autoPause';
-        this.state   = { autoPause: false };
-        this.values  = {on: {autoPause: true}, off: {autoPause: false}};
+        this.key     = 'autoStart';
+        this.state   = { autoStart: true };
+        this.values  = {on: {autoStart: true}, off: {autoStart: false}};
     }
     getDefaults() {
         return {
@@ -1712,9 +1714,33 @@ class AutoPause extends DataView {
     }
 }
 
+// nofun: Auto Pause, after how many seconds without pedalling (auto-pause.js): Off, 3, 5, 10 s
+class AutoPause extends HTMLElement {
+    connectedCallback() {
+        this.abortController = new AbortController();
+        const signal = { signal: this.abortController.signal };
+        this.innerHTML = `<span class="nf-auto-pause" role="group" aria-label="Auto pause after you stop pedalling">${
+            AUTO_PAUSE_CHOICES.map((n) => `<button type="button" class="nf-chip" data-seconds="${n}" aria-pressed="false">${n ? `${n} s` : 'Off'}</button>`).join('')
+        }</span>`;
+        this.addEventListener('click', (e) => {
+            const button = e.target.closest('[data-seconds]');
+            if(!button) return;
+            const seconds = Number(button.dataset.seconds);
+            xf.dispatch('sources', { autoPauseSeconds: seconds, autoPause: seconds > 0 });
+        }, signal);
+        xf.sub('db:sources', (sources) => this.render(pauseSeconds(sources)), signal);
+    }
+    disconnectedCallback() {
+        this.abortController?.abort();
+    }
+    render(seconds) {
+        this.querySelectorAll('[data-seconds]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.seconds) === seconds)));
+    }
+}
+
 customElements.define('auto-pause', AutoPause);
 
-class AutoStart extends AutoPause {
+class AutoStart extends SourceToggle {
     postInit() {
         this.effect  = 'sources';
         this.key     = 'autoStart';

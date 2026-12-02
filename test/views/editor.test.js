@@ -4,6 +4,7 @@
 import {
     parseDuration, formatDuration, parsePower, formatPower, otherUnit,
     rowToInterval, rowErrors, buildWorkout, toZwo,
+    isEditable, intervalToRow, workoutToEditable,
 } from '../../src/views/editor.js';
 import { models } from '../../src/models/models.js';
 
@@ -87,3 +88,43 @@ describe('Create: intervals and the workout', () => {
         expect(read.intervals[3].steps.at(-1).power).toBe(0.4);
     });
 });
+
+describe('Create: editing a saved workout', () => {
+    test('what was saved comes back as the same intervals', () => {
+        const rows = [
+            { duration: 600, power: 0.5, ramp: 0.75, cadence: 90, slope: null },
+            { duration: 300, power: 1.05, ramp: null, cadence: null, slope: null },
+            { duration: 120, power: NaN, ramp: null, cadence: null, slope: 4 },
+            { duration: 65, power: 0.7, ramp: 0.4, cadence: null, slope: null },
+        ];
+        const saved = models.workout.parse(toZwo(buildWorkout({ name: 'Mine', category: 'Tempo', description: 'd', rows })), 'Mine.zwo');
+        expect(isEditable(saved)).toBe(true);
+        const back = workoutToEditable(saved, 250);
+        expect(back.meta).toEqual({ name: 'Mine', category: 'Tempo', description: 'd' });
+        expect(back.messages).toBe(false);
+        expect(back.rows).toEqual([
+            { duration: 600, power: 0.5, ramp: 0.75, cadence: 90, slope: null },
+            { duration: 300, power: 1.05, ramp: null, cadence: null, slope: null },
+            { duration: 120, power: NaN, ramp: null, cadence: null, slope: 4 },
+            { duration: 65, power: 0.7, ramp: 0.4, cadence: null, slope: null },
+        ]);
+    });
+    test('uploads: watts in the file, free rides, text messages', () => {
+        // Power="180" means watts
+        expect(intervalToRow({ duration: 60, steps: [{ duration: 60, power: 180 }] }, 240).power).toBe(0.75);
+        // a SteadyState with nothing is a flat free ride (slope 0), a slope wins over power
+        expect(intervalToRow({ duration: 60, steps: [{ duration: 60, power: 0, slope: 0 }] }, 240)).toMatchObject({ slope: 0 });
+        expect(intervalToRow({ duration: 60, steps: [{ duration: 60, power: 0.7, slope: 2.1 }] }, 240)).toMatchObject({ slope: 2.1 });
+        // power with slope 0 (IntervalsT OffSlope="0") rides on power
+        expect(intervalToRow({ duration: 60, steps: [{ duration: 60, power: 0.7, slope: 0 }] }, 240)).toMatchObject({ power: 0.7, slope: null });
+        // no description saved, none read back
+        const plain = models.workout.parse(toZwo(buildWorkout({ name: 'P', category: '', description: '', rows: [{ duration: 60, power: 0.5, ramp: null, cadence: null, slope: null }] })), 'P.zwo');
+        expect(workoutToEditable(plain, 250).meta.description).toBe('');
+        const withText = { meta: { name: 'x' }, intervals: [{ duration: 60, steps: [{ duration: 60, power: 0.5, messages: [{ message: 'hi' }] }] }] };
+        expect(workoutToEditable(withText, 250).messages).toBe(true);
+        // a course (distances) is not intervals
+        expect(isEditable({ meta: {}, points: [], intervals: [{ duration: 0, steps: [{ distance: 100 }] }] })).toBe(false);
+        expect(isEditable({ meta: {} })).toBe(false);
+    });
+});
+

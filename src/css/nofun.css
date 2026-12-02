@@ -319,7 +319,16 @@ html.no-hosted-api .nf-planned { display: none; }
     .nf-hero-card { min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: center; gap: min(6px, 1cqh); padding: min(16px, 3cqh) 20px; border-radius: 12px; background: var(--nf-surface); }
     .nf-hero-label { color: var(--nf-muted); font-size: clamp(11px, 5cqh, 18px); }
     .nf-hero-label strong { color: var(--nf-text); }
-    .nf-hero-row { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 16px; }
+    /* the power and its target side by side, never one under the other (that made the card
+       too tall): a long target note or "↺ Workout" gives way first */
+    .nf-hero-row { display: flex; flex-wrap: nowrap; align-items: flex-end; justify-content: space-between; gap: 8px 16px; }
+    .nf-hero-row > :first-child { flex: 0 0 auto; }
+    .nf-hero-target { flex: 0 1 auto; min-width: 0; }
+    .nf-hero-target .nf-hero-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .nf-hero-target-value { white-space: nowrap; }
+    /* 4-digit power or target (ride-views.js): a step smaller, both still fit side by side */
+    .nf-hero-big .nf-long { font-size: 0.8em; }
+    .nf-hero-target-value.nf-long { font-size: clamp(16px, min(12.8cqh, 4.8cqw), 58px); }
     .nf-hero-big { font: 700 clamp(26px, min(36cqh, 13cqw), 170px)/0.9 var(--nf-display); font-variant-numeric: tabular-nums; }
     .nf-hero-unit { font-size: 0.3em; font-weight: 500; color: var(--nf-muted); }
     .nf-hero-target { text-align: right; }
@@ -359,6 +368,10 @@ html.no-hosted-api .nf-planned { display: none; }
     }
     @container hero (max-width: 700px) {
         .nf-lap-stats { gap: 4px 6px; }
+        /* two columns of cards: the interval card is narrow, its three values and their
+           labels a step smaller */
+        .nf-lap-value { font-size: clamp(13px, min(7cqh, 40cqi), 28px); }
+        .nf-lap-stats .nf-hero-label { font-size: clamp(11px, min(4cqh, 24cqi), 16px); }
     }
     .nf-band { margin-top: min(6px, 1cqh); }
     .nf-band[hidden], .nf-upnext[hidden], .nf-band-power[hidden] { display: none; }
@@ -400,7 +413,8 @@ html.no-hosted-api .nf-planned { display: none; }
 
     /* ---- the bottom bar: compact ----
        Auuki's bar is 10em tall (100 px, 160 px on a Full HD screen). nofun: 96 px on phones
-       (timer row 44 + menu 52), one row of 56 px on wide or low screens. */
+       (timer row 44 + menu 52), one row of 56 px on every wider window and on low screens: a
+       desktop window not maximized (790 px wide) had the phone's two rows. */
     .wrapper > .fixed-bottom {
         font-size: 16px;
         --controls-height: 44px;
@@ -428,7 +442,7 @@ html.no-hosted-api .nf-planned { display: none; }
     .wrapper > .fixed-bottom .menu { height: var(--menu-height); }
     .wrapper > .fixed-bottom .menu--btn--label { font-size: 12px; }
 
-    @media (min-width: 900px), (max-height: 480px) {
+    @media (min-width: 640px), (max-height: 480px) {
         .wrapper > .fixed-bottom {
             --fb-total-height: 56px;
             grid-template-columns: minmax(0, 1fr) auto auto;
@@ -597,10 +611,20 @@ workout-text-event { font-family: 'Barlow', system-ui, sans-serif; font-size: 18
 .wrapper > .fixed-bottom .menu--btn--icon { width: 24px; height: 24px; }
 .wrapper > .fixed-bottom .menu--btn--label { font: 500 14px 'Barlow', system-ui, sans-serif; letter-spacing: 0; text-transform: none; }
 .wrapper > .fixed-bottom .menu--btn.active .menu--btn--label { color: var(--nf-text); font-weight: 600; }
-@media (min-width: 900px), (max-height: 480px) {
+@media (min-width: 640px), (max-height: 480px) {
     .wrapper > .fixed-bottom .menu--btn { flex: 0 0 auto; flex-direction: row; gap: 8px; min-width: 96px; padding: 0 16px; }
     .wrapper > .fixed-bottom .menu--btn--label { font-size: 16px; }
 }
+/* the same row on narrower windows, the menu a little tighter so the workout name keeps room */
+@media (min-width: 640px) and (max-width: 899px) and (min-height: 481px) {
+    .wrapper > .fixed-bottom .menu--btn { min-width: 0; gap: 6px; padding: 0 10px; }
+}
+
+/* ---- every page as tall as what is on it ----
+   Auuki made every page 110 % of the window (so each one scrolled, by a tenth of the window,
+   with nothing to see) and kept 12em under it for its old 10em bar. Now a page is as tall as
+   its content, with the bottom bar's own height under it (custom-build.js measures it). */
+.page:not(#home-page) { min-height: 0; padding-bottom: calc(var(--nf-bottom-bar, 96px) + 8px); box-sizing: border-box; }
 
 /* ---- every page: a title row of tabs, sections with the same headings ---- */
 .page:not(#home-page) .header--tab--group {
@@ -636,7 +660,9 @@ workout-text-event { font-family: 'Barlow', system-ui, sans-serif; font-size: 18
 }
 #view--workouts-workouts .workout--name { font: 600 19px var(--nf-display); }
 #view--workouts-workouts .workout--type, #view--workouts-workouts .workout--duration { color: var(--nf-muted); font: 500 15px 'Barlow', system-ui, sans-serif; }
-#view--workouts-workouts .nf-card-ride { display: flex; margin: 8px 16px 12px auto; min-width: 96px; }
+#view--workouts-workouts .nf-card-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 8px 16px 12px; }
+#view--workouts-workouts .nf-card-ride { display: flex; min-width: 96px; }
+#view--workouts-workouts .nf-card-edit { display: flex; min-width: 80px; }
 #view--workouts-workouts workout-item.nf-selected .nf-card-ride::before { content: '✓ '; }
 /* Auuki's Delete panel sits over the right side of every card even when hidden: it only takes
    taps once the card's options are open */
@@ -827,7 +853,7 @@ html.no-hosted-api .nf-ride-actions .activity--action { display: none; }
 .wrapper > .fixed-bottom .watch .control--btn--icon { display: block; }
 
 /* 2. Create: one centred card (the editor itself: see "Create" further down) */
-#view--workouts-editor.nf-editor { max-width: 960px; margin: 16px auto 24px; padding: 0 16px; box-sizing: border-box; font-family: 'Barlow', system-ui, sans-serif; }
+#view--workouts-editor.nf-editor { max-width: 960px; margin: 16px auto 0; padding: 0 16px; box-sizing: border-box; font-family: 'Barlow', system-ui, sans-serif; }
 #view--workouts-editor.nf-editor.active { display: block; }
 .nf-editor-head { margin-bottom: 16px; text-align: left; }
 .nf-editor-head p { margin: 4px 0 0; font-size: 15px; }
@@ -883,7 +909,7 @@ workout-graph .nf-trace-key-cadence::before { background: var(--nf-cadence); }
 /* ---- Ride: back to the workout's target, elapsed and left ---- */
 /* in place of the target note, exactly its height (a label line: the card keeps its size);
    the outline is a shadow and the tap area reaches past it, neither takes room */
-.nf-follow { position: relative; display: inline-block; max-width: 100%; margin: 0; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; box-shadow: inset 0 0 0 1px var(--nf-line-strong); color: var(--nf-text); font-family: 'Barlow', system-ui, sans-serif; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+.nf-follow { position: relative; display: inline-block; max-width: 100%; overflow: hidden; margin: 0; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; box-shadow: inset 0 0 0 1px var(--nf-line-strong); color: var(--nf-text); font-family: 'Barlow', system-ui, sans-serif; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
 .nf-follow::after { content: ''; position: absolute; inset: -10px -6px; }
 .nf-follow[hidden] { display: none; }
 .nf-follow:focus-visible { outline: 2px solid var(--nf-text); outline-offset: 2px; }
@@ -992,3 +1018,15 @@ workout-graph .nf-trace-key-cadence::before { background: var(--nf-cadence); }
     .nf-cr-actions .nf-cr-spacer { display: none; }
     .nf-cr-actions .nf-btn { flex: 1 1 auto; }
 }
+
+/* ---- You: Auto Pause, how many seconds without pedalling (auto-pause.js) ---- */
+.option--name:has(.nf-option-note) { padding: 10px 0; line-height: 1.3; }
+.option--name .nf-option-note { display: block; color: var(--nf-muted); font-size: 13px; line-height: 1.3; }
+auto-pause.nf-option-choices { cursor: default; }
+.nf-auto-pause { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding: 6px 0; }
+.nf-auto-pause .nf-chip { min-height: 36px; padding: 0 12px; }
+
+/* ---- Ride: paused, and why (auto-pause.js, ride-views.js) ---- */
+nofun-ride-hero { position: relative; }
+.nf-paused { position: absolute; top: 8px; left: 50%; z-index: 3; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); margin: 0; padding: 8px 16px; border-radius: 999px; background: var(--nf-ss); color: var(--nf-ground); font: 600 16px 'Barlow', system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 4px 16px rgb(0 0 0 / 0.35); pointer-events: none; }
+.nf-paused[hidden] { display: none; }

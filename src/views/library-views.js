@@ -69,6 +69,12 @@ class NofunLibraryTools extends HTMLElement {
             if(e.button > 0) return;
             const item = e.target.closest('workout-list workout-item');
             if(!item || e.target.closest('.workout--options, .workout--actions, .workout--remove')) return;
+            // Edit (your workouts): opens it in Create, without picking it for Ride
+            if(e.target.closest('.nf-card-edit')) {
+                xf.dispatch('nofun:workout-edit', item.id);
+                xf.dispatch('action:nav', 'workouts:editor');
+                return;
+            }
             xf.dispatch('ui:workout:select', item.id);
             if(e.target.closest('.nf-card-ride')) xf.dispatch('ui:page-set', 'home');
         }, signal);
@@ -121,13 +127,26 @@ class NofunLibraryTools extends HTMLElement {
         const items = [...(this.list()?.querySelectorAll('workout-item') ?? [])];
         let shown = 0;
         for(const item of items) {
+            const name = item.querySelector('.workout--name')?.textContent.trim() ?? '';
             if(!item.querySelector('.nf-card-ride')) {
+                const actions = document.createElement('div');
+                actions.className = 'nf-card-actions';
                 const ride = document.createElement('button');
                 ride.type = 'button';
                 ride.className = 'nf-btn nf-primary nf-card-ride';
                 ride.textContent = 'Ride';
-                ride.setAttribute('aria-label', `Ride ${item.querySelector('.workout--name')?.textContent.trim() ?? 'this workout'}`);
-                (item.querySelector('.workout--full-info') ?? item).append(ride);
+                ride.setAttribute('aria-label', `Ride ${name || 'this workout'}`);
+                // yours (made in Create or uploaded) can be edited; Auuki's and the FTP tests not
+                if(kindOf(name) === 'yours') {
+                    const edit = document.createElement('button');
+                    edit.type = 'button';
+                    edit.className = 'nf-btn nf-card-edit';
+                    edit.textContent = 'Edit';
+                    edit.setAttribute('aria-label', `Edit ${name || 'this workout'}`);
+                    actions.append(edit);
+                }
+                actions.append(ride);
+                (item.querySelector('.workout--full-info') ?? item).append(actions);
             }
             item.classList.toggle('nf-selected', item.id === this.selectedId);
             item.setAttribute('aria-selected', String(item.id === this.selectedId));
