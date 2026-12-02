@@ -265,6 +265,20 @@ def main():
             page.wait_for_timeout(250)
         _()
 
+        @check('ride: the workout graph fits its box after the window changes size')
+        def _():
+          try:
+            for width, height in [(1077, 1760), (1916, 919), (790, 1420), (1280, 800)]:
+                page.set_viewport_size({'width': width, 'height': height})
+                page.wait_for_timeout(400)
+                sizes = page.evaluate("""(() => { const g = document.querySelector('workout-graph');
+                    return [Math.round(g.getBoundingClientRect().height), Math.max(0, ...[...g.querySelectorAll('.graph--bar')].map(b => Math.round(b.getBoundingClientRect().height)))]; })()""")
+                assert sizes[1] > 0 and sizes[1] <= sizes[0] + 1, f'{width}x{height}: bars {sizes[1]}px in a graph of {sizes[0]}px'
+          finally:
+            page.set_viewport_size({'width': 1280, 'height': 900})
+            page.wait_for_timeout(250)
+        _()
+
         @check('ride: trainer modes switch with one tap')
         def _():
             for mode in ['resistance', 'slope', 'erg']:
@@ -440,6 +454,15 @@ def main():
             page.wait_for_timeout(800)
             shown = page.evaluate("[...document.querySelectorAll('workout-item')].filter(e => getComputedStyle(e).display !== 'none').map(e => e.querySelector('.workout--name').textContent.trim())")
             assert 'E2E edited' in shown and 'E2E created' not in shown, f'Save changes did not replace it: {shown}'
+            # picked for Ride, it has Edit workout there too
+            page.locator('workout-item:has(.workout--name:text-is("E2E edited")) .nf-card-ride').dispatch_event('pointerup')
+            page.wait_for_timeout(400)
+            click(page, 'nofun-ride-flow [data-action="edit"]')
+            page.wait_for_timeout(300)
+            assert page.inner_text(f'{ed} .nf-editor-head h2') == 'Edit “E2E edited”', 'Edit workout on Ride did not open it'
+            click(page, f'{ed} [data-action="clear"]')
+            click(page, f'{ed} [data-action="clear"]')
+            go(page, 'Library')
             click(page, 'nofun-library-tools [data-filter="all"]')
             tab(page, 'report')
             assert page.locator('#view--workouts-report activity-list').count() == 1, 'your rides are not in Rides'
@@ -595,6 +618,14 @@ def main():
             click(page, '#link--settings-settings')
             assert page.get_attribute('auto-pause [data-seconds="5"]', 'aria-pressed') == 'true', 'auto pause is not on, after 5 s, by default'
             go(page, 'Ride')
+            # the same choice on the start screen, under Start
+            click(page, 'nofun-ride-flow [data-pause="3"]')
+            go(page, 'You')
+            click(page, '#link--settings-settings')
+            assert page.get_attribute('auto-pause [data-seconds="3"]', 'aria-pressed') == 'true', 'the start screen choice did not reach You'
+            click(page, 'auto-pause [data-seconds="5"]')
+            go(page, 'Ride')
+            assert page.get_attribute('nofun-ride-flow [data-pause="5"]', 'aria-pressed') == 'true'
             feed(90, 150)
             page.evaluate("document.querySelector('nofun-ride-flow [data-action=\"start\"]')?.click()")
             page.wait_for_timeout(2500)

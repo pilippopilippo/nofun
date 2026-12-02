@@ -199,19 +199,34 @@ class WorkoutGraph extends HTMLElement {
         this.addEventListener('mouseout', this.onMouseOut.bind(this), this.signal);
         // window.addEventListener('resize', this.debounced.onWindowResize.bind(this), this.signal);
         window.addEventListener('resize', this.onWindowResize.bind(this), this.signal);
+        // nofun: at a window's resize event the page still had its old height (a window moved
+        // from a tall screen to a wide one drew the bars for the tall one, over the controls,
+        // and kept them): the graph draws again whenever its box really changes size
+        this.resizeObserver = new ResizeObserver(() => {
+            cancelAnimationFrame(this.resizeFrame);
+            this.resizeFrame = requestAnimationFrame(() => this.onWindowResize());
+        });
+        this.resizeObserver.observe(this.$graphCont);
+        if(this.$graphCont !== this) this.resizeObserver.observe(this);
     }
     disconnectedCallback() {
         this.abortController.abort();
+        this.resizeObserver?.disconnect();
+        cancelAnimationFrame(this.resizeFrame);
     }
     getViewPort() {
         // const rect = this.getBoundingClientRect();
         const rect = this.$graphCont.getBoundingClientRect();
+        // nofun: the bars stand in this element, under the workout's name: its height is the
+        // scale (the whole box made a 160 % interval reach over the name)
+        const own = this.getBoundingClientRect();
+        const height = own.height > 0 ? own.height : rect.height;
 
         return {
             width: rect.width,
-            height: rect.height,
+            height,
             left: rect.left,
-            aspectRatio: rect.width / rect.height,
+            aspectRatio: rect.width / height,
         };
     }
     onFTP(value) {
@@ -228,6 +243,8 @@ class WorkoutGraph extends HTMLElement {
     onWindowResize(e) {
         const viewPort = this.getViewPort();
         if(equals(viewPort.width, 0)) return;
+        const same = Math.abs(viewPort.width - this.viewPort.width) < 1 && Math.abs(viewPort.height - this.viewPort.height) < 1;
+        if(same && this.innerHTML) return;
         this.viewPort = viewPort;
         this.render();
     }
