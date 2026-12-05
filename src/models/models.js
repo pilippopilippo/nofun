@@ -1029,6 +1029,9 @@ function Session(args = {}) {
             workout: db.workout,
             mode: db.mode,
             lock: db.lock,
+            // nofun: the rider's own ERG target for this interval, and the workout's
+            powerOverride: db.powerOverride,
+            workoutPowerTarget: db.workoutPowerTarget,
             page: db.page,
 
             // Targets

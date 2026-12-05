@@ -40,6 +40,10 @@ SHORT_ZWO = """<workout_file><author>e2e</author><name>E2E short</name><sportTyp
 OVERRIDE_ZWO = """<workout_file><author>e2e</author><name>E2E override</name><sportType>bike</sportType><workout>
 <Warmup Duration="20" PowerLow="0.4" PowerHigh="0.5"/><SteadyState Duration="10" Power="0.6"/><SteadyState Duration="10" Power="0.7"/><SteadyState Duration="30" Power="0.55"/></workout></workout_file>"""
 
+# a ride to leave unfinished: a reload in the middle must not lose it
+KEEP_ZWO = """<workout_file><author>e2e</author><name>E2E keep</name><sportType>bike</sportType><workout>
+<SteadyState Duration="10" Power="0.5"/><SteadyState Duration="20" Power="0.8"/><SteadyState Duration="600" Power="0.6"/></workout></workout_file>"""
+
 results = []
 
 # Known bugs, reported but not failing the run until they are fixed (see README, CI section).
@@ -661,6 +665,65 @@ def main():
             page.set_viewport_size({'width': 1280, 'height': 900})
             page.wait_for_timeout(250)
             tab(page, 'library')
+        _()
+
+        @check('a ride survives a reload: paused where it was, Resume goes on, End and save keeps it all')
+        def _():
+          flow = lambda: page.evaluate("(() => { const f = document.querySelector('nofun-ride-flow'); return [document.querySelector('.page.active')?.getAttribute('page'), f.view, f.status]; })()")
+          seconds = lambda: (lambda t: int(t.split(':')[0]) * 60 + int(t.split(':')[1]))(page.evaluate("document.querySelector('nofun-ride-hero [data-v=elapsed]').textContent"))
+          try:
+            zwo = Path(tempfile.mkdtemp()) / 'keep.zwo'
+            zwo.write_text(KEEP_ZWO)
+            go(page, 'Library')
+            tab(page, 'library')
+            page.set_input_files('#workouts-page input[type="file"], input[type="file"]', str(zwo))
+            page.wait_for_timeout(600)
+            click(page, 'workout-item:has(.workout--name:text-is("E2E keep")) .nf-card-ride')
+            page.evaluate("document.querySelector('nofun-ride-flow [data-action=\"start\"]').click()")
+            page.wait_for_timeout(12500)
+            before = seconds()
+            page.mouse.click(5, 5)
+            page.reload(wait_until='load')
+            page.wait_for_timeout(2500)
+            assert flow() == ['home', 'resume', 'paused'], f'after a reload mid-ride: {flow()}'
+            assert 'E2E keep' in bottom_bar(page), f'another workout took its place: {bottom_bar(page)}'
+            after = seconds()
+            assert abs(after - before) <= 1, f'it came back at {after} s, it was at {before} s'
+            assert 'interval 2 of 3' in text(page, 'nofun-ride-flow .nf-resume'), text(page, 'nofun-ride-flow .nf-resume')
+            click(page, 'nofun-ride-flow [data-action="resume"]')
+            page.wait_for_timeout(2200)
+            assert flow()[1:] == ['riding', 'started'] and seconds() >= after + 2, f'Resume did not go on: {flow()} {seconds()}'
+            page.click('#watch-pause', force=True)
+            page.click('#watch-stop', force=True)
+            page.wait_for_timeout(200)
+            click(page, '.nf-stop-dialog [data-action="end"]')
+            page.wait_for_timeout(600)
+            time = page.evaluate("document.querySelector('nofun-ride-flow .nf-stat-value').textContent")
+            assert int(time.split(':')[1]) >= after + 2, f'the summary lost the ride before the reload: {time}'
+            page.reload(wait_until='load')
+            page.wait_for_timeout(2500)
+            assert flow()[1:] != ['resume', 'paused'], 'a saved ride came back'
+            # Discard: two taps, nothing saved, nothing comes back
+            go(page, 'Ride')
+            page.evaluate("document.querySelector('nofun-ride-flow [data-action=\"new\"]')?.click()")
+            page.evaluate("document.querySelector('nofun-ride-flow [data-action=\"start\"]').click()")
+            page.wait_for_timeout(3500)
+            page.mouse.click(5, 5)
+            page.reload(wait_until='load')
+            page.wait_for_timeout(2500)
+            assert flow()[1:] == ['resume', 'paused'], flow()
+            click(page, 'nofun-ride-flow [data-action="discard"]')
+            assert flow()[1] == 'resume', 'one tap discarded the ride'
+            click(page, 'nofun-ride-flow [data-action="discard"]')
+            page.wait_for_timeout(300)
+            assert flow()[1:] == ['ready', 'stopped'], flow()
+            page.reload(wait_until='load')
+            page.wait_for_timeout(2500)
+            assert flow()[1:] != ['resume', 'paused'], 'a discarded ride came back'
+          finally:
+            if flow()[2] != 'stopped':
+                page.evaluate("document.querySelector('nofun-ride-flow [data-action=\"discard\"]')?.click(); document.querySelector('nofun-ride-flow [data-action=\"discard\"]')?.click()")
+            page.evaluate("document.querySelector('nofun-ride-flow [data-action=\"new\"]')?.click()")
         _()
 
         @check('settings: options and devices are there, More sensors opens')
