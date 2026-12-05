@@ -2,6 +2,7 @@ import { xf, exists, existance, equals, clamp, debounce, toFixed, escapeHtml } f
 import { formatTime, translate } from '../utils.js';
 import { models } from '../models/models.js';
 import { g } from './graph.js';
+import { keep } from '../ride-keep.js';
 
 
 
@@ -194,6 +195,18 @@ class WorkoutGraph extends HTMLElement {
         xf.sub('db:cadence', (cadence) => { this.live.cadence = cadence; }, this.signal);
         xf.sub('db:watchStatus', this.onWatchStatus.bind(this), this.signal);
         xf.sub('db:elapsed', this.onElapsed.bind(this), this.signal);
+        // the lines drawn so far survive a reload (ride-keep.js); a ride thrown away clears them
+        keep('trace', {
+            save: () => ({ power: this.trace.power, cadence: this.trace.cadence, last: this.trace.last }),
+            load: (t) => {
+                this.trace = {
+                    power: Array.isArray(t.power) ? t.power : [], cadence: Array.isArray(t.cadence) ? t.cadence : [],
+                    last: Number.isFinite(t.last) ? t.last : -1, starts: intervalStarts(this.workout?.intervals),
+                };
+                this.drawTrace();
+            },
+        });
+        xf.sub('nofun:ride-discarded', () => { this.clearTrace(this.workout); this.drawTrace(); }, this.signal);
 
         this.addEventListener('mouseover', this.onHover.bind(this), this.signal);
         this.addEventListener('mouseout', this.onMouseOut.bind(this), this.signal);

@@ -5,6 +5,7 @@
 //
 
 import { xf } from '../functions.js';
+import { rideUnfinished } from '../ride-keep.js';
 import { models } from '../models/models.js';
 import { TEXT, ZONES, powerTarget } from '../vendor/timecrunchy/timecrunchy.js';
 import * as P from '../plan.js';
@@ -83,6 +84,8 @@ function rideNow(ride, { go = true } = {}) {
 let preselected = false;
 function preselectToday() {
     if(preselected) return;
+    // a ride left unfinished is waiting on Ride: the plan's ride of the day must not replace it
+    if(rideUnfinished()) return;
     preselected = true;
     const state = P.loadState();
     if(!state || state === P.NONE) return;
@@ -116,7 +119,7 @@ class NofunPlan extends HTMLElement {
         this.render();
         // open on Plan, unless the rider chose no plan; again once Auuki has restored the
         // last page it showed, which would otherwise win
-        const openPlan = () => { if(P.loadState() !== P.NONE) xf.dispatch('ui:page-set', 'plan'); };
+        const openPlan = () => { if(P.loadState() !== P.NONE && !rideUnfinished()) xf.dispatch('ui:page-set', 'plan'); };
         setTimeout(openPlan, 0);
         xf.sub('workout:restore', () => setTimeout(openPlan, 0), { signal: this.abortController.signal });
     }

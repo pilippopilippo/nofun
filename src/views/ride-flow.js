@@ -6,6 +6,8 @@
 //        without starting, to set the mode or the target first.
 // Done:  after Stop, a summary of the ride (time, averages, energy, distance, the work
 //        intervals against their target), the FIT file, back to the plan.
+// Resume: the app opened on a ride left unfinished (a reload, Back, a closed tab: see
+//        ride-keep.js): paused where it was left, go on, end and save it, or discard it.
 //
 // Nothing here replaces Auuki's controls: the bottom bar keeps start, pause, lap and stop.
 //
@@ -16,6 +18,7 @@ import { loadHistory } from '../profile.js';
 import { loadState, NONE } from '../plan.js';
 import { pauseSeconds, CHOICES as PAUSE_CHOICES } from '../auto-pause.js';
 import { kindOf } from './library-views.js';
+import { keep } from '../ride-keep.js';
 
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const mmss = (seconds) => {
@@ -79,7 +82,7 @@ class NofunRideFlow extends HTMLElement {
             xf.sub(`${d.for}:connected`, () => this.device(d.for, 'on'), signal);
             xf.sub(`${d.for}:disconnected`, () => this.device(d.for, 'off'), signal);
             xf.sub(`${d.for}:connecting`, () => this.device(d.for, 'loading'), signal);
-            xf.sub(`${d.for}:name`, (name) => { this.devices[d.for].name = name; if(this.view === 'ready') this.render(); }, signal);
+            xf.sub(`${d.for}:name`, (name) => { this.devices[d.for].name = name; if(this.view === 'ready' || this.view === 'resume') this.render(); }, signal);
         }
         xf.sub('db:workout', (workout) => { this.workout = workout; if(this.status === 'stopped' && this.view !== 'done') this.show('ready'); }, signal);
         xf.sub('db:ftp', (ftp) => { this.ftp = ftp; if(this.view === 'ready') this.render(); }, signal);
@@ -102,6 +105,10 @@ class NofunRideFlow extends HTMLElement {
         this.addEventListener('click', (e) => this.onClick(e), signal);
 
         this.tick = setInterval(() => this.sample(), 1000);
+        // what the summary needs survives a reload (ride-keep.js)
+        keep('flow', { save: () => this.ride, load: (ride) => { this.ride = ride; } });
+        xf.sub('nofun:ride-restored', (info) => { this.restored = info; this.show('resume'); }, signal);
+        xf.sub('nofun:ride-discarded', () => { this.ride = null; this.restored = null; this.show('ready'); }, signal);
         this.show('ready');
     }
     disconnectedCallback() {
@@ -111,7 +118,7 @@ class NofunRideFlow extends HTMLElement {
 
     device(id, status) {
         this.devices[id].status = status;
-        if(this.view === 'ready') this.render();
+        if(this.view === 'ready' || this.view === 'resume') this.render();
     }
     onStatus(status) {
         const was = this.status;
@@ -175,6 +182,21 @@ class NofunRideFlow extends HTMLElement {
         const action = event.target.closest('[data-action]')?.dataset.action;
         if(!action) return;
         if(action === 'start') { xf.dispatch('ui:watchStart'); xf.dispatch('ui:workoutStart'); }
+        // a ride left unfinished: go on, end and save it, or (two taps) throw it away
+        if(action === 'resume') xf.dispatch('ui:watchResume');
+        if(action === 'end') xf.dispatch('ui:watchStopConfirmed');
+        if(action === 'discard') {
+            const button = event.target.closest('[data-action]');
+            if(button.dataset.armed !== 'true') {
+                button.dataset.armed = 'true';
+                button.textContent = 'Tap again to discard';
+                clearTimeout(this.discardTimer);
+                this.discardTimer = setTimeout(() => { button.dataset.armed = 'false'; button.textContent = 'Discard'; }, 4000);
+                return;
+            }
+            clearTimeout(this.discardTimer);
+            xf.dispatch('nofun:ride-discard');
+        }
         if(action === 'preview') this.show('riding');
         // your own workout: straight to Create, to change it (editor.js)
         if(action === 'edit' && this.workout?.id) {
@@ -191,7 +213,55 @@ class NofunRideFlow extends HTMLElement {
 
     render() {
         if(this.view === 'riding') { this.innerHTML = ''; return; }
+        if(this.view === 'resume') { this.innerHTML = this.resumeHtml(); return; }
         this.innerHTML = this.view === 'done' ? this.doneHtml() : this.readyHtml();
+    }
+
+    devicesHtml() {
+        return DEVICES.map((d) => {
+            const st = this.devices[d.for];
+            const on = st.status === 'on';
+            const label = on ? 'Disconnect' : st.status === 'loading' ? 'Connecting…' : 'Connect';
+            return `<div class="nf-device${on ? ' on' : ''}" data-for="${d.for}">
+                <span class="nf-device-dot" aria-hidden="true"></span>
+                <div class="nf-device-text"><p class="nf-device-name">${esc(d.name)}</p><p class="nf-muted">${on ? `${esc(st.name || 'Connected')} · connected` : esc(d.note)}</p></div>
+                <button type="button" class="nf-btn${on ? '' : ' nf-light'}" data-action="connect"${st.status === 'loading' ? ' disabled' : ''}>${label}</button>
+            </div>`;
+        }).join('');
+    }
+
+    // the ride found unfinished when the app opened: where it was left, and the choice
+    resumeHtml() {
+        const r = this.restored ?? {};
+        const w = this.workout;
+        const name = r.name ?? w?.meta?.name ?? 'Ride';
+        const total = w?.intervals?.reduce((sum, i) => sum + (i.duration || 0), 0) ?? 0;
+        const at = total > 0 && Number.isFinite(r.left) ? Math.min(240, Math.max(0, ((total - r.left) / total) * 240)) : null;
+        const where = [
+            `${mmss(r.elapsed)} ridden`,
+            r.intervals > 0 ? `interval ${r.interval} of ${r.intervals}` : '',
+            Number.isFinite(r.left) ? `${mmss(r.left)} left` : '',
+        ].filter(Boolean).join(' · ');
+        const trainerOn = this.devices['ble:controllable'].status === 'on';
+        return `<div class="nf-flow">
+            <section class="nf-flow-main nf-resume" aria-label="Ride not finished">
+                <p class="nf-accent">Paused · not finished</p>
+                <h2 class="nf-flow-title">${esc(name)}</h2>
+                <p class="nf-muted">${esc(where)}</p>
+                ${w?.intervals ? `<svg class="nf-flow-profile" viewBox="0 0 240 44" preserveAspectRatio="none" role="img" aria-label="Profile of ${esc(name)}, with where you are">${profilePaths(w, this.ftp)}${at !== null ? `<path d="M${at.toFixed(1)} 0V44" stroke="var(--nf-text)" stroke-width="2" vector-effect="non-scaling-stroke"></path>` : ''}</svg>` : ''}
+                <p>The page closed during this ride: it is kept, paused where you left it, with everything you rode.</p>
+                <div class="nf-row">
+                    <button type="button" class="nf-btn nf-primary nf-ride" data-action="resume"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 4L18 11L6 18Z" fill="currentColor"></path></svg>Resume</button>
+                    <button type="button" class="nf-btn" data-action="end">End and save</button>
+                    <button type="button" class="nf-btn" data-action="discard">Discard</button>
+                </div>
+                <p class="nf-muted nf-small">${trainerOn ? 'The trainer is connected: Resume, and the timer goes on.' : 'Connect the smart trainer again first (the browser asks for it after a reload), then Resume.'}</p>
+            </section>
+            <section class="nf-flow-side" aria-label="Devices">
+                <h2 class="nf-h2">Devices</h2>
+                ${this.devicesHtml()}
+            </section>
+        </div>`;
     }
 
     readyHtml() {
@@ -202,16 +272,7 @@ class NofunRideFlow extends HTMLElement {
         const ftpNote = history.length
             ? `${history[0].source === 'ramp' ? 'ramp test' : history[0].source === 'twenty' ? '20-minute test' : history[0].source === 'setup' ? 'set at setup' : 'set by hand'}, ${new Date(history[0].date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`
             : 'not tested yet';
-        const devices = DEVICES.map((d) => {
-            const st = this.devices[d.for];
-            const on = st.status === 'on';
-            const label = on ? 'Disconnect' : st.status === 'loading' ? 'Connecting…' : 'Connect';
-            return `<div class="nf-device${on ? ' on' : ''}" data-for="${d.for}">
-                <span class="nf-device-dot" aria-hidden="true"></span>
-                <div class="nf-device-text"><p class="nf-device-name">${esc(d.name)}</p><p class="nf-muted">${on ? `${esc(st.name || 'Connected')} · connected` : esc(d.note)}</p></div>
-                <button type="button" class="nf-btn${on ? '' : ' nf-light'}" data-action="connect"${st.status === 'loading' ? ' disabled' : ''}>${label}</button>
-            </div>`;
-        }).join('');
+        const devices = this.devicesHtml();
         const trainerOn = this.devices['ble:controllable'].status === 'on';
         return `<div class="nf-flow">
             <section class="nf-flow-main" aria-label="Workout">

@@ -9,6 +9,7 @@
 
 import { xf } from '../functions.js';
 import { intervalStarts, workoutPosition } from './workout-graph.js';
+import { keep } from '../ride-keep.js';
 
 const MODE_ERG = 'erg';
 const MODE_SLOPE = 'slope';
@@ -156,6 +157,8 @@ class NofunRideHero extends HTMLElement {
         xf.sub('db:watchStatus', (v) => { this.s.watchStatus = v; this.drawLeft(); this.drawPaused(); }, signal);
         on('nofun:auto-paused', 'autoPaused', this.drawPaused);
         xf.sub('watch:lap', () => { this.s.lapSamples = []; this.drawNp(); }, signal);
+        // the interval's samples (NP) survive a reload (ride-keep.js)
+        keep('hero', { save: () => this.s.lapSamples, load: (samples) => { this.s.lapSamples = Array.isArray(samples) ? samples : []; this.drawNp(); } });
         xf.sub('db:cadence', (v) => { this.v.cadence.textContent = num(v); }, signal);
         xf.sub('db:cadenceTarget', (v) => { this.v['cadence-target'].textContent = v > 0 ? `Target ${Math.round(v)}` : ''; }, signal);
         xf.sub('db:heartRate', (v) => { this.v.hr.textContent = num(v); }, signal);
