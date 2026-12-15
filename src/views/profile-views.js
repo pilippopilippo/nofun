@@ -6,8 +6,9 @@
 import { xf } from '../functions.js';
 import { models } from '../models/models.js';
 import { dataChanged } from '../data-events.js';
-import { loadProfile, saveProfile, loadHistory, addFtpResult } from '../profile.js';
+import { loadProfile, saveProfile, loadHistory, addFtpResult, setFtpApplied } from '../profile.js';
 import { buildRampWorkout, buildTwentyWorkout, FtpTests, RAMP, TWENTY } from '../ramp-test.js';
+import { keep } from '../ride-keep.js';
 import * as backup from '../backup.js';
 
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -109,7 +110,7 @@ class NofunProfile extends HTMLElement {
                 <section class="nf-box" aria-label="FTP">
                     <h2 class="nf-h2">FTP tests</h2>
                     <div class="nf-tests">
-                        <div class="nf-test"><p class="nf-test-title">Ramp test</p><p class="nf-muted nf-small">About 20 minutes. ERG from ${RAMP.start} W, +${RAMP.step} W a minute; it ends by itself when your cadence stays under ${RAMP.endCadence} rpm. FTP = 75% of your best minute. Quick, no pacing.</p><button type="button" class="nf-btn" data-action="ramp">Start the ramp test</button></div>
+                        <div class="nf-test"><p class="nf-test-title">Ramp test</p><p class="nf-muted nf-small">About 20 minutes. ERG from ${RAMP.start} W, +${RAMP.step} W a minute; it ends by itself when your cadence stays under ${RAMP.endCadence} rpm (with no cadence from your devices, when your power drops under half the step). FTP = 75% of your best minute. Quick, no pacing.</p><button type="button" class="nf-btn" data-action="ramp">Start the ramp test</button></div>
                         <div class="nf-test"><p class="nf-test-title">20-minute test</p><p class="nf-muted nf-small">About 50 minutes. Warm-up, then 20 minutes as hard as you can hold, on a 1% slope with your gears. FTP = 95% of the average. Harder, closer to the definition.</p><button type="button" class="nf-btn" data-action="twenty">Start the 20-minute test</button></div>
                     </div>
                     <p class="nf-muted nf-small">Use the same test each time and follow the trend.</p>
@@ -138,9 +139,11 @@ class NofunRampResult extends HTMLElement {
         this.addEventListener('click', (event) => {
             const action = event.target.closest('[data-action]')?.dataset.action;
             if(!action || !this.result) return;
-            const use = action === 'use';
-            if(use) xf.dispatch('ui:ftp-set', this.result.ftp);
-            addFtpResult({ ftp: this.result.ftp, source: this.result.test, best1min: this.result.best1min, avg20: this.result.avg20, peak: this.result.peak, applied: use });
+            // the result is in the history already (ramp-test.js), as not used
+            if(action === 'use' && models.ftp.isValid(this.result.ftp)) {
+                xf.dispatch('ui:ftp-set', this.result.ftp);
+                setFtpApplied(this.result.date);
+            }
             this.result = null;
             this.querySelector('dialog')?.close();
         }, signal);
@@ -150,12 +153,16 @@ class NofunRampResult extends HTMLElement {
     }
     show(result) {
         this.result = result;
+        const usable = models.ftp.isValid(result.ftp);
+        const use = usable
+            ? `<button type="button" class="nf-btn nf-primary" data-action="use">Use ${esc(result.ftp)} W</button>`
+            : `<p class="nf-warn">An FTP goes from ${esc(models.ftp.min)} to ${esc(models.ftp.max)} W: this one can't be used.</p>`;
         this.innerHTML = `
             <dialog class="nf-dialog" aria-labelledby="nf-ramp-title">
                 <h2 id="nf-ramp-title" class="nf-h1">${result.test === 'twenty' ? '20-minute test' : 'Ramp test'}: FTP ${esc(result.ftp)} W</h2>
                 <p class="nf-lead">${result.test === 'twenty' ? `20-minute average ${esc(result.avg20)} W.` : `Best minute ${esc(result.best1min)} W, highest step ${esc(result.peak)} W.`} ${this.ftp ? `Your FTP now is ${esc(this.ftp)} W.` : ''}</p>
-                <p class="nf-muted">The cool-down is running. The result goes to your FTP history either way.</p>
-                <div class="nf-row"><button type="button" class="nf-btn nf-primary" data-action="use">Use ${esc(result.ftp)} W</button><button type="button" class="nf-btn" data-action="keep">Keep ${esc(this.ftp ?? 'the current FTP')}${this.ftp ? ' W' : ''}</button></div>
+                <p class="nf-muted">The cool-down is running. The result is already in your FTP history, as not used: Use makes it your FTP.</p>
+                <div class="nf-row">${use}<button type="button" class="nf-btn" data-action="keep">Keep ${esc(this.ftp ?? 'the current FTP')}${this.ftp ? ' W' : ''}</button></div>
             </dialog>`;
         this.querySelector('dialog').showModal();
     }
@@ -189,8 +196,8 @@ customElements.define('nofun-test-status', NofunTestStatus);
 customElements.define('nofun-profile', NofunProfile);
 customElements.define('nofun-ramp-result', NofunRampResult);
 
-// runtime
-FtpTests();
+// runtime: the test's samples go with the ride through a reload (ride-keep.js)
+keep('ftp-test', FtpTests());
 backup.initBackup();
 xf.sub('db:ftp', dataChanged);
 xf.sub('db:weight', dataChanged);

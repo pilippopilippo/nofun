@@ -39,5 +39,12 @@ function addFtpResult(result, storage) {
     write(HISTORY_KEY, [entry, ...loadHistory(storage)].slice(0, 200), storage);
     return entry;
 }
+// a test's result, saved as not used when the test ended, used after all: by its date
+function setFtpApplied(date, applied = true, storage) {
+    const list = loadHistory(storage);
+    if(!list.some((e) => e.date === date)) return false;
+    write(HISTORY_KEY, list.map((e) => (e.date === date ? { ...e, applied } : e)), storage);
+    return true;
+}
 
-export { PROFILE_KEY, HISTORY_KEY, loadProfile, saveProfile, loadHistory, addFtpResult };
+export { PROFILE_KEY, HISTORY_KEY, loadProfile, saveProfile, loadHistory, addFtpResult, setFtpApplied };

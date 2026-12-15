@@ -14,7 +14,7 @@ Before riding, Ride shows the workout, the devices (connect with one tap) and St
 
 The menu is Plan · Ride · Library · You. Library has three tabs: Workouts (the list), Create (intervals with duration, power in watts or % of FTP, an optional ramp, cadence or slope; the profile and total time follow every change; Save puts the workout in Workouts, under Yours, as % of FTP so its watts follow your FTP; Download gives the .zwo) and Rides (your rides, then the report of this ride). While riding, Previous and Skip move one interval at a time.
 
-Library: search by name or type, filters (FTP tests, Auuki classics, yours), Upload .zwo, Create workout (the editor), Edit on your own workouts (Save changes puts the new version in its place, Save as new keeps both), and the workout you picked with Ride it. You: Profile first (name, weight, FTP, both FTP tests and their history, your data and backups), then Devices and options. Stop asks for confirmation inside the app.
+Library: search by name or type, filters (FTP tests, Auuki classics, yours), Upload .zwo, Create workout (the editor), Edit on your own workouts (Save changes puts the new version in its place, Save as new keeps both), and the workout you picked with Ride it. You: Profile first (name, weight, FTP, both FTP tests and their history, your data and backups), then Devices and options. The ramp test ends by itself when your cadence stays under 50 rpm (when your devices give no cadence, when your power drops under half the step); a test's result goes to the FTP history as soon as it ends, and Use makes it your FTP. A ride brought back after a reload brings its FTP test back too. FTP goes from 50 to 600 W. Stop asks for confirmation inside the app.
 
 ## Use it
 

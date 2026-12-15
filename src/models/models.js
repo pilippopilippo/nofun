@@ -331,8 +331,10 @@ class FTP extends Model {
             parse: parseInt,
         };
         self.state       = self.default;
-        self.min         = existance(args.min, 0);
-        self.max         = existance(args.max, 500);
+        // nofun: the limits of the forms (You, Plan) and of the FTP tests; Auuki had 0-500, so
+        // a test or a typed FTP over 500 W became the default, 200 W
+        self.min         = existance(args.min, 50);
+        self.max         = existance(args.max, 600);
         self.storage     = args.storage(storageModel);
         self.zones       = existance(args.zones, self.defaultZones());
         self.percentages = existance(args.percentages, self.defaultPercentages());

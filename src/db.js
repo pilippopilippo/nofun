@@ -301,6 +301,11 @@ xf.reg(`ui:slope-target-dec`, (_, db) => {
 
 // Profile
 xf.reg('ui:ftp-set', (ftp, db) => {
+    // nofun: a value out of range leaves the FTP as it is (Auuki put the default, 200 W, in its place)
+    if(!models.ftp.isValid(ftp)) {
+        console.warn(`FTP ${ftp} W is out of range: kept ${db.ftp} W`);
+        return;
+    }
     db.ftp = models.ftp.set(ftp);
     models.ftp.backup(db.ftp);
 });
