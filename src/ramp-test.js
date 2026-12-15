@@ -3,17 +3,23 @@
 //
 // Ramp test: ERG from 100 W, +20 W every minute (the classic ramp). It ends by itself
 // when the rider can't hold it any more: cadence under 50 rpm, or power under half the
-// target, for 5 seconds. FTP = 75% of the best 1-minute average power.
+// target, for 5 seconds. The cadence counts only once the devices have shown one: a trainer
+// without cadence always says 0, and the test would end after its first 2 minutes; then the
+// power alone decides. FTP = 75% of the best 1-minute average power.
 //
 // 20-minute test: warm-up with three 1-minute openers in ERG, then 20 minutes as hard
 // as the rider can hold, in slope mode (1%) so the rider sets the pace with gears and
 // legs. FTP = 95% of the 20-minute average power.
 //
-// Both end with a cool-down; the result goes to the FTP history and the rider decides
-// whether to use it. While a test runs, nofun:test-status reports how it is going.
+// Both end with a cool-down. The result goes to the FTP history at once, as not used, so
+// closing its window, a reload or a closed tab can't lose it; the rider decides whether to
+// use it. While a test runs, nofun:test-status reports how it is going. A ride that is
+// brought back after a reload (ride-keep.js) brings the test's samples back too; a ride
+// thrown away (Discard) gives no result. A new ride starts the test again from zero.
 //
 
 import { xf } from './functions.js';
+import { addFtpResult } from './profile.js';
 
 const RAMP = {
     id: 'ramp', name: 'Ramp test',
@@ -40,7 +46,7 @@ function rampZwo(r = RAMP) {
     return `<workout_file>
     <author>nofun</author>
     <name>${r.name}</name>
-    <description>ERG from ${r.start} W, +${r.step} W every minute until you can't hold it. Keep your usual cadence; the test ends by itself when the cadence drops under ${r.endCadence} rpm. FTP = 75% of your best minute.</description>
+    <description>ERG from ${r.start} W, +${r.step} W every minute until you can't hold it. Keep your usual cadence; the test ends by itself when the cadence drops under ${r.endCadence} rpm (with no cadence from your devices, when the power drops under half the step). FTP = 75% of your best minute.</description>
     <sportType>bike</sportType>
     <category>Test</category>
     <workout>
@@ -74,10 +80,12 @@ function bestAverage(samples, window = 60) {
 
 const rampFtp = (best1min, r = RAMP) => Math.round(best1min * r.ftpShare);
 
-// one second of the ramp: returns the new counters and whether the test is over
-function rampTick({ lowCadence = 0, lowPower = 0 }, { cadence, power, target }, r = RAMP) {
+// one second of the ramp: returns the new counters and whether the test is over.
+// cadenceKnown: the devices have shown a cadence; without one, the 0 rpm of a trainer that
+// has no cadence is not a rider who stopped, and only the power counts
+function rampTick({ lowCadence = 0, lowPower = 0 }, { cadence, power, target, cadenceKnown = true }, r = RAMP) {
     const next = {
-        lowCadence: cadence < r.endCadence ? lowCadence + 1 : 0,
+        lowCadence: cadenceKnown && cadence < r.endCadence ? lowCadence + 1 : 0,
         lowPower: target > 0 && power < target * r.endPowerShare ? lowPower + 1 : 0,
     };
     return { ...next, end: next.lowCadence >= r.endSeconds || next.lowPower >= r.endSeconds };
@@ -131,10 +139,15 @@ const measuredInterval = (workout) => (testOf(workout) === RAMP ? 1 : workout?.i
 function FtpTests() {
     const s = {
         workout: null, test: null, measured: -1, intervalIndex: 0, watchStatus: 'stopped',
-        power: 0, cadence: 0, target: 0,
+        power: 0, cadence: 0, target: 0, sawCadence: false,
         samples: [], counters: {}, peak: 0, done: false,
     };
     const measuring = () => s.test && s.intervalIndex === s.measured;
+    // the test from zero (a new workout, a new ride, a ride thrown away)
+    function reset() {
+        Object.assign(s, { samples: [], counters: {}, peak: 0, done: false });
+        xf.dispatch('nofun:test-status', null);
+    }
 
     function result() {
         if(s.test === RAMP) {
@@ -152,32 +165,45 @@ function FtpTests() {
             return;
         }
         s.done = true;
+        const res = { ...result(), seconds: s.samples.length, reason };
+        // in the history at once, not used yet: "Use" in the result's window marks it used
+        const entry = addFtpResult({ ftp: res.ftp, source: res.test, best1min: res.best1min, avg20: res.avg20, peak: res.peak, applied: false });
         xf.dispatch('nofun:test-status', null);
-        xf.dispatch('nofun:ramp-result', { ...result(), seconds: s.samples.length, reason });
+        xf.dispatch('nofun:ramp-result', { ...res, date: entry.date });
         if(reason === 'auto') xf.dispatch('ui:watchLap');
     }
 
     xf.sub('db:workout', (workout) => {
-        Object.assign(s, { workout, test: testOf(workout), measured: measuredInterval(workout), samples: [], counters: {}, peak: 0, done: false });
-        xf.dispatch('nofun:test-status', null);
+        Object.assign(s, { workout, test: testOf(workout), measured: measuredInterval(workout) });
+        reset();
     });
     xf.sub('db:intervalIndex', (index) => {
         const leaving = measuring() && index !== s.measured;
         s.intervalIndex = index;
-        if(leaving) finish(s.test === RAMP ? 'lap' : 'auto-end');
+        // a moment later: Discard also takes the ride back to the first interval, and says so
+        // (nofun:ride-discarded) right after, in the same turn; that is no result
+        if(leaving) queueMicrotask(() => finish(s.test === RAMP ? 'lap' : 'auto-end'));
     });
-    xf.sub('db:watchStatus', (status) => { s.watchStatus = status; });
+    xf.sub('db:watchStatus', (status) => {
+        // a new ride (Start after Stop) is a new test
+        if(status === 'started' && s.watchStatus === 'stopped') reset();
+        s.watchStatus = status;
+    });
     xf.sub('db:power',       (power)  => { s.power = power; });
-    xf.sub('db:cadence',     (cadence) => { s.cadence = cadence; });
+    xf.sub('db:cadence',     (cadence) => {
+        s.cadence = cadence;
+        if(cadence > 0) s.sawCadence = true;
+    });
     xf.sub('db:powerTarget', (target) => { s.target = target; });
     xf.sub('watch:stopped',  () => finish('stopped'));
+    xf.sub('nofun:ride-discarded', () => reset());
 
     setInterval(() => {
         if(s.done || s.watchStatus !== 'started' || !measuring()) return;
         s.samples.push(s.power);
         if(s.test === RAMP) {
             s.peak = Math.max(s.peak, s.target);
-            const tick = rampTick(s.counters, { cadence: s.cadence, power: s.power, target: s.target });
+            const tick = rampTick(s.counters, { cadence: s.cadence, power: s.power, target: s.target, cadenceKnown: s.sawCadence });
             s.counters = tick;
             xf.dispatch('nofun:test-status', { test: 'ramp', seconds: s.samples.length, best1min: bestAverage(s.samples), target: s.target });
             if(tick.end && s.samples.length >= RAMP.minSeconds) finish('auto');
@@ -187,7 +213,21 @@ function FtpTests() {
         }
     }, 1000);
 
-    return Object.freeze({ state: s });
+    // for ride-keep.js: the test's samples go with the ride through a reload or a closed tab
+    function save() {
+        return s.test ? { test: s.test.id, samples: s.samples, counters: s.counters, peak: s.peak, done: s.done } : null;
+    }
+    function load(data) {
+        if(!s.test || data?.test !== s.test.id || !Array.isArray(data.samples)) return;
+        Object.assign(s, {
+            samples: data.samples.filter(Number.isFinite),
+            counters: data.counters ?? {},
+            peak: Number(data.peak) || 0,
+            done: Boolean(data.done),
+        });
+    }
+
+    return Object.freeze({ state: s, save, load });
 }
 
 const RampTest = FtpTests;

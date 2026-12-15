@@ -48,6 +48,13 @@ describe('ramp test', () => {
         expect(c.end).toBe(true);
         expect(rampTick({ lowCadence: 4 }, { cadence: 90, power: 320, target: 320 }).end).toBe(false);
     });
+    test('no cadence from the devices: 0 rpm does not end it, the power does', () => {
+        let c = {};
+        for(let i = 0; i < 10; i++) c = rampTick(c, { cadence: 0, power: 300, target: 320, cadenceKnown: false });
+        expect(c.end).toBe(false);
+        for(let i = 0; i < 5; i++) c = rampTick(c, { cadence: 0, power: 0, target: 320, cadenceKnown: false });
+        expect(c.end).toBe(true);
+    });
     test('the workout: warm-up, the ramp as one interval, cool-down', () => {
         const workout = buildRampWorkout((x) => models.workout.parse(x));
         expect(isRampWorkout(workout)).toBe(true);
@@ -87,5 +94,113 @@ describe('workout list', () => {
         expect(list.every((w) => w.id)).toBe(true);
         const twenty = list[1];
         expect(twenty.intervals[twenty.measured].steps[0].slope).toBe(1);
+    });
+});
+
+import { xf } from '../src/functions.js';
+import { FtpTests } from '../src/ramp-test.js';
+import { setFtpApplied } from '../src/profile.js';
+
+describe('ramp test, riding', () => {
+    // one FtpTests for all: its listeners stay on the window
+    let tests;
+    let results = [];
+    const db = (prop, value) => xf.dispatch(`db:${prop}`, { [prop]: value });
+    const flush = () => Promise.resolve();
+    // seconds of the ramp, the power on each 1-minute step from 100 W unless given
+    function ride(seconds, { cadence, power } = {}) {
+        for(let i = 0; i < seconds; i++) {
+            const target = 100 + 20 * Math.floor(tests.state.samples.length / 60);
+            db('powerTarget', target);
+            db('power', power ?? target);
+            if(cadence !== undefined) db('cadence', cadence);
+            jest.advanceTimersByTime(1000);
+        }
+    }
+    beforeAll(() => {
+        jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+        tests = FtpTests();
+        xf.sub('nofun:ramp-result', (result) => results.push(result));
+    });
+    afterAll(() => jest.useRealTimers());
+    beforeEach(() => {
+        localStorage.clear();
+        results = [];
+        tests.state.sawCadence = false;
+        db('watchStatus', 'stopped');
+        db('workout', buildRampWorkout((x) => models.workout.parse(x)));
+        db('intervalIndex', 1);
+        db('watchStatus', 'started');
+    });
+
+    test('a trainer without cadence: the ramp goes on, and ends when the power drops', () => {
+        ride(300, { cadence: 0 });
+        expect(results).toEqual([]);
+        ride(5, { cadence: 0, power: 0 });
+        expect(results.length).toBe(1);
+        expect(results[0]).toMatchObject({ test: 'ramp', best1min: 180, ftp: 135, seconds: 305, reason: 'auto' });
+    });
+    test('with a cadence, 5 s under 50 rpm end it', () => {
+        ride(130, { cadence: 85 });
+        expect(results).toEqual([]);
+        ride(5, { cadence: 40 });
+        expect(results.length).toBe(1);
+        expect(results[0].reason).toBe('auto');
+    });
+    test('the result is in the history at once, as not used; Use marks it used', () => {
+        ride(130, { cadence: 85 });
+        ride(5, { cadence: 40 });
+        const [entry] = loadHistory();
+        expect(entry).toMatchObject({ ftp: results[0].ftp, source: 'ramp', best1min: results[0].best1min, applied: false, date: results[0].date });
+        expect(setFtpApplied(results[0].date)).toBe(true);
+        expect(loadHistory()[0].applied).toBe(true);
+        expect(loadHistory().length).toBe(1);
+    });
+    test('a reload brings the samples back with the ride', async () => {
+        ride(200, { cadence: 85 });
+        const kept = JSON.parse(JSON.stringify(tests.save()));
+        db('workout', buildRampWorkout((x) => models.workout.parse(x))); // the page again
+        expect(tests.state.samples.length).toBe(0);
+        tests.load(kept);
+        expect(tests.state.samples.length).toBe(200);
+        ride(40, { cadence: 85 });
+        db('intervalIndex', 2); // lap: the cool-down
+        await flush();
+        expect(results.length).toBe(1);
+        expect(results[0]).toMatchObject({ seconds: 240, best1min: 160, reason: 'lap' });
+    });
+    test('another test is not brought back', () => {
+        tests.load({ test: 'twenty', samples: [1, 2, 3] });
+        expect(tests.state.samples.length).toBe(0);
+    });
+    test('Discard: no result', async () => {
+        ride(200, { cadence: 85 });
+        db('intervalIndex', 0); // the ride's reset, then ride-keep says it was thrown away
+        xf.dispatch('nofun:ride-discarded');
+        await flush();
+        expect(results).toEqual([]);
+        expect(loadHistory()).toEqual([]);
+    });
+    test('Stop, then Start again: a new test from zero', () => {
+        ride(130, { cadence: 85 });
+        db('watchStatus', 'stopped');
+        xf.dispatch('watch:stopped');
+        expect(results.length).toBe(1);
+        db('watchStatus', 'started');
+        expect(tests.state.samples.length).toBe(0);
+        ride(150, { cadence: 85 });
+        xf.dispatch('watch:stopped');
+        expect(results.length).toBe(2);
+        expect(results[1].seconds).toBe(150);
+    });
+});
+
+describe('FTP limits', () => {
+    test('50 to 600 W, as in the forms', () => {
+        expect(models.ftp.isValid(600)).toBe(true);
+        expect(models.ftp.isValid(520)).toBe(true);
+        expect(models.ftp.isValid(601)).toBe(false);
+        expect(models.ftp.isValid(49)).toBe(false);
+        expect(models.ftp.set(520)).toBe(520);
     });
 });
