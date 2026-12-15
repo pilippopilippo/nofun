@@ -275,6 +275,11 @@ function Element(args = {}) {
         const step = first(interval.steps);
 
         if(exists(step.power)) res.Power = step.power;
+        // nofun: the range the ERG target moves in (range-erg.js) was lost on write
+        if(exists(step.powerrangelow) && exists(step.powerrangehigh)) {
+            res.PowerRangeLow = step.powerrangelow;
+            res.PowerRangeHigh = step.powerrangehigh;
+        }
         if(exists(step.cadence)) res.Cadence = step.cadence;
         if(exists(step.slope)) res.Slope = step.slope;
 
@@ -847,6 +852,13 @@ const Attrs = {
     OffPower:  Attribute({name: 'OffPower', decode: parseFloat}),
     PowerLow:  Attribute({name: 'PowerLow', decode: parseFloat}),
     PowerHigh: Attribute({name: 'PowerHigh', decode: parseFloat}),
+    // nofun: a power range (timecrunchy, Create), read as numbers
+    PowerRangeLow:     Attribute({name: 'PowerRangeLow', decode: parseFloat}),
+    PowerRangeHigh:    Attribute({name: 'PowerRangeHigh', decode: parseFloat}),
+    OnPowerRangeLow:   Attribute({name: 'OnPowerRangeLow', decode: parseFloat}),
+    OnPowerRangeHigh:  Attribute({name: 'OnPowerRangeHigh', decode: parseFloat}),
+    OffPowerRangeLow:  Attribute({name: 'OffPowerRangeLow', decode: parseFloat}),
+    OffPowerRangeHigh: Attribute({name: 'OffPowerRangeHigh', decode: parseFloat}),
 
     Cadence:        Attribute({name: 'Cadence', decode: parseInt}),
     CadenceLow:     Attribute({name: 'CadenceLow', decode: parseInt}),

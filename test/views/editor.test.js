@@ -2,11 +2,14 @@
  * @jest-environment jsdom
  */
 import {
-    parseDuration, formatDuration, parsePower, formatPower, otherUnit,
-    rowToInterval, rowErrors, buildWorkout, toZwo,
+    parseDuration, formatDuration, parsePower, formatPower, otherUnit, otherRange,
+    startPower, rowToInterval, rowErrors, buildWorkout, toZwo,
     isEditable, intervalToRow, workoutToEditable,
 } from '../../src/views/editor.js';
 import { models } from '../../src/models/models.js';
+import { stepRange } from '../../src/range-erg.js';
+
+const row = (fields) => ({ duration: 300, power: 0.6, rangeLow: null, rangeHigh: null, ramp: null, cadence: null, slope: null, ...fields });
 
 describe('Create: values as typed', () => {
     test('durations: minutes, m:ss, h:mm:ss, seconds', () => {
@@ -33,6 +36,9 @@ describe('Create: values as typed', () => {
         expect(formatPower(0.6, 'pct', 250)).toBe('60');
         expect(otherUnit(0.6, 'w', 250)).toBe('60% FTP');
         expect(otherUnit(0.6, 'pct', 250)).toBe('150 W');
+        expect(otherRange(0.46, 0.744, 'w', 250)).toBe('46–74% FTP');
+        expect(otherRange(0.46, 0.744, 'pct', 250)).toBe('115–186 W');
+        expect(otherRange(0.46, null, 'w', 250)).toBe('');
     });
 });
 
@@ -60,6 +66,49 @@ describe('Create: intervals and the workout', () => {
             .toEqual(['duration', 'power', 'ramp', 'cadence']);
         // with a slope the power is not needed
         expect(rowErrors({ duration: 60, power: NaN, ramp: null, cadence: null, slope: 3 })).toEqual([]);
+    });
+    test('a range: the power inside it, or none and it starts in the middle', () => {
+        // 115–186 W with an FTP of 250
+        const range = { rangeLow: 0.46, rangeHigh: 0.744 };
+        expect(rowErrors(row({ power: 0.6, ...range }))).toEqual([]);
+        expect(rowErrors(row({ power: null, ...range }))).toEqual([]);
+        expect(startPower(row({ power: null, ...range }))).toBe(0.602);
+        expect(rowToInterval(row({ power: null, cadence: 90, ...range })))
+            .toEqual({ duration: 300, steps: [{ duration: 300, power: 0.602, powerrangelow: 0.46, powerrangehigh: 0.744, cadence: 90 }] });
+        expect(rowToInterval(row({ power: 0.5, ...range })).steps[0]).toMatchObject({ power: 0.5, powerrangelow: 0.46 });
+        const fields = (fields) => rowErrors(row(fields)).map(([f]) => f);
+        // the power outside the range, a range's end missing or not a power, the wrong way round
+        expect(fields({ power: 0.8, ...range })).toEqual(['power']);
+        expect(fields({ power: null, rangeLow: 0.46 })).toEqual(['rangeHigh']);
+        expect(fields({ rangeHigh: 0.744 })).toEqual(['rangeLow']);
+        expect(fields({ rangeLow: NaN, rangeHigh: 0.744 })).toEqual(['rangeLow']);
+        expect(fields({ rangeLow: 0.744, rangeHigh: 0.46 })).toEqual(['rangeHigh']);
+        expect(fields({ rangeLow: 0.6, rangeHigh: 0.6 })).toEqual(['rangeHigh']);
+        // no power and no range is still a missing power; a ramp has no range
+        expect(fields({ power: null })).toEqual(['power']);
+        expect(fields({ ramp: 0.7, ...range })).toEqual(['ramp']);
+        expect(fields({ ramp: 0.6, ...range })).toEqual([]);
+        // a slope: the range is not used
+        expect(rowErrors(row({ slope: 3, rangeLow: 0.6 }))).toEqual([]);
+        expect(rowToInterval(row({ slope: 3, ...range })).steps).toEqual([{ duration: 300, slope: 3 }]);
+    });
+    test('a range is saved as PowerRangeLow/High and moves the ERG target when riding', () => {
+        const rows = [
+            row({ duration: 600, power: null, rangeLow: 0.5, rangeHigh: 0.81, cadence: 90 }),
+            row({ duration: 300, power: 1.05, rangeLow: 1, rangeHigh: 1.1 }),
+            row({ duration: 120, power: 0.5 }),
+        ];
+        const text = toZwo(buildWorkout({ name: 'R', category: '', description: '', rows }));
+        expect(text).toContain('<SteadyState Duration="600" Power="0.655" PowerRangeLow="0.5" PowerRangeHigh="0.81" Cadence="90"');
+        expect(text).toContain('<SteadyState Duration="300" Power="1.05" PowerRangeLow="1" PowerRangeHigh="1.1"');
+        expect(text).toContain('<SteadyState Duration="120" Power="0.5" />');
+        const read = models.workout.parse(text, 'R.zwo');
+        expect(read.intervals[0].steps[0]).toMatchObject({ power: 0.655, powerrangelow: 0.5, powerrangehigh: 0.81, cadence: 90 });
+        expect(read.intervals[2].steps[0].powerrangelow).toBeUndefined();
+        // what range-erg.js reads from the step when riding, FTP 250
+        expect(stepRange(read.intervals[0].steps[0], 250)).toEqual([125, 203]);
+        expect(stepRange(read.intervals[1].steps[0], 250)).toEqual([250, 275]);
+        expect(stepRange(read.intervals[2].steps[0], 250)).toBe(null);
     });
     test('saved as .zwo and read back as the library reads an upload', () => {
         const rows = [
@@ -103,11 +152,30 @@ describe('Create: editing a saved workout', () => {
         expect(back.meta).toEqual({ name: 'Mine', category: 'Tempo', description: 'd' });
         expect(back.messages).toBe(false);
         expect(back.rows).toEqual([
-            { duration: 600, power: 0.5, ramp: 0.75, cadence: 90, slope: null },
-            { duration: 300, power: 1.05, ramp: null, cadence: null, slope: null },
-            { duration: 120, power: NaN, ramp: null, cadence: null, slope: 4 },
-            { duration: 65, power: 0.7, ramp: 0.4, cadence: null, slope: null },
+            row({ duration: 600, power: 0.5, ramp: 0.75, cadence: 90 }),
+            row({ duration: 300, power: 1.05 }),
+            row({ duration: 120, power: NaN, slope: 4 }),
+            row({ duration: 65, power: 0.7, ramp: 0.4 }),
         ]);
+    });
+    test('a range comes back with its power: the one typed, or the middle it started at', () => {
+        const rows = [
+            row({ duration: 600, power: null, rangeLow: 0.46, rangeHigh: 0.744, cadence: 85 }),
+            row({ duration: 300, power: 1.05, rangeLow: 1, rangeHigh: 1.1 }),
+        ];
+        const saved = models.workout.parse(toZwo(buildWorkout({ name: 'Mine', category: '', description: '', rows })), 'Mine.zwo');
+        expect(workoutToEditable(saved, 250).rows).toEqual([
+            row({ duration: 600, power: 0.602, rangeLow: 0.46, rangeHigh: 0.744, cadence: 85 }),
+            row({ duration: 300, power: 1.05, rangeLow: 1, rangeHigh: 1.1 }),
+        ]);
+        // a plan's step from timecrunchy (SS: Power 0.98, range 0.956–1) keeps its power
+        expect(intervalToRow({ duration: 600, steps: [{ duration: 600, power: 0.98, powerrangelow: '0.956', powerrangehigh: '1', cadence: 90 }] }, 250))
+            .toEqual(row({ duration: 600, power: 0.98, rangeLow: 0.956, rangeHigh: 1, cadence: 90 }));
+        // a range in watts in an uploaded file; a range the wrong way round is left out
+        expect(intervalToRow({ duration: 60, steps: [{ duration: 60, power: 150, powerrangelow: 115, powerrangehigh: 185 }] }, 250))
+            .toMatchObject({ power: 0.6, rangeLow: 0.46, rangeHigh: 0.74 });
+        expect(intervalToRow({ duration: 60, steps: [{ duration: 60, power: 0.6, powerrangelow: 0.7, powerrangehigh: 0.5 }] }, 250))
+            .toMatchObject({ power: 0.6, rangeLow: null, rangeHigh: null });
     });
     test('uploads: watts in the file, free rides, text messages', () => {
         // Power="180" means watts

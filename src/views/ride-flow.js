@@ -59,6 +59,14 @@ function profilePaths(workout, ftp) {
             const x1 = (t / total) * 240;
             const y = 44 - (Math.min(w, max) / max) * 44;
             paths.push(`<path d="M${x0.toFixed(1)} 44V${y.toFixed(1)}H${x1.toFixed(1)}V44Z" fill="${color(w)}"></path>`);
+            // a power range (PowerRangeLow/High): a light band over the step, from one end to the other
+            const low = Number(step.powerrangelow);
+            const high = Number(step.powerrangehigh);
+            if(low > 0 && high > low) {
+                const yLow = 44 - (Math.min(watts(low, ftp), max) / max) * 44;
+                const yHigh = 44 - (Math.min(watts(high, ftp), max) / max) * 44;
+                paths.push(`<path class="nf-range-band" d="M${x0.toFixed(1)} ${yLow.toFixed(1)}V${yHigh.toFixed(1)}H${x1.toFixed(1)}V${yLow.toFixed(1)}Z" fill="var(--nf-text)" fill-opacity="0.25"></path>`);
+            }
         }
     }
     return paths.join('');
