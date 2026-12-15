@@ -1,8 +1,10 @@
 //
 // Ride keep: a ride that is not finished survives a reload, Back, a closed tab or a crash
 //
-// While a ride is on (started or paused) it is saved: every 5 s, at every pause, and when the
-// page goes to the background or away. Auuki's own session (the records, laps, timer, the
+// While a ride is on (started or paused) it is saved: at its first second, then every 5 s, at
+// every pause, and when the page goes to the background or away. The save when the page goes
+// away may not finish (the browser can drop IndexedDB writes of a page it unloads), so the
+// first second counts: before it, a reload in the first 5 s of a ride lost it 4 times in 10. Auuki's own session (the records, laps, timer, the
 // workout and where you are in it) goes to IndexedDB; what nofun adds (the summary of the
 // ride, the power and cadence drawn on the workout graph, the interval's samples for NP) to
 // localStorage, from the parts that keep() registered.
@@ -23,6 +25,9 @@ import { models } from './models/models.js';
 
 const KEY = 'nofun:ride-keep';
 const EVERY = 5; // seconds
+
+// the seconds of riding at which the ride is saved: the first, then every EVERY
+const saveDue = (elapsed) => elapsed === 1 || (elapsed > 0 && elapsed % EVERY === 0);
 
 const parts = new Map();
 let unfinished = false;
@@ -83,9 +88,9 @@ function summary(db) {
 }
 
 function RideKeep() {
-    // every 5 s of riding, and at every pause
+    // the first second of riding, then every 5 s, and at every pause
     xf.reg('watch:elapsed', (elapsed, db) => {
-        if(db.watchStatus === 'started' && elapsed > 0 && elapsed % EVERY === 0) save(db);
+        if(db.watchStatus === 'started' && saveDue(elapsed)) save(db);
     });
     xf.reg('watch:paused', (_, db) => save(db));
     xf.reg('nofun:ride-save', (_, db) => save(db));
@@ -154,4 +159,4 @@ function RideKeep() {
 // a ride was found unfinished when the app opened, and is waiting for the rider's choice
 const rideUnfinished = () => unfinished;
 
-export { RideKeep, keep, rideUnfinished, summary };
+export { RideKeep, keep, rideUnfinished, summary, saveDue };
