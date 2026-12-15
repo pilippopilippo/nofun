@@ -988,14 +988,18 @@ workout-graph .nf-trace-key-cadence::before { background: var(--nf-cadence); }
 .nf-cr-rows { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .nf-cr-row {
     display: grid; align-items: start; gap: 8px 10px; padding: 10px 12px; border-radius: 10px; background: var(--nf-raised);
-    grid-template-columns: 28px minmax(76px, 1fr) minmax(86px, 1.2fr) minmax(86px, 1.2fr) minmax(64px, 0.9fr) minmax(64px, 0.9fr) auto;
+    grid-template-columns: 28px minmax(68px, 1fr) minmax(76px, 1.1fr) minmax(128px, 1.7fr) minmax(76px, 1.1fr) minmax(60px, 0.8fr) minmax(60px, 0.8fr) auto;
 }
 .nf-cr-n { align-self: center; color: var(--nf-muted); font: 700 18px var(--nf-display); text-align: center; }
 .nf-cr-f { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--nf-muted); font: 500 13px 'Barlow', system-ui, sans-serif; }
 .nf-cr-f b { font-weight: 500; }
 .nf-cr-f input { min-height: 40px; padding: 0 8px; font-variant-numeric: tabular-nums; }
 .nf-cr-f small { min-height: 1.2em; color: var(--nf-muted); font-size: 12px; }
-.nf-cr-sloped .nf-cr-pow input, .nf-cr-sloped .nf-cr-ramp input { opacity: 0.45; }
+.nf-cr-sloped .nf-cr-pow input, .nf-cr-sloped .nf-cr-range input, .nf-cr-sloped .nf-cr-ramp input { opacity: 0.45; }
+/* a range: two powers, from – to */
+.nf-cr-pair { display: flex; align-items: center; gap: 4px; }
+.nf-cr-pair input { flex: 1 1 0; min-width: 0; }
+.nf-cr-pair > span { color: var(--nf-muted); }
 .nf-cr-tools { display: flex; align-self: center; gap: 4px; }
 .nf-cr-tool { min-width: 36px; min-height: 36px; padding: 0; border: 1px solid var(--nf-line-strong); border-radius: 8px; background: transparent; color: var(--nf-text); font: 600 16px 'Barlow', system-ui, sans-serif; cursor: pointer; }
 .nf-cr-tool:hover:not(:disabled) { border-color: var(--nf-text); }
@@ -1005,16 +1009,24 @@ workout-graph .nf-trace-key-cadence::before { background: var(--nf-cadence); }
 .nf-cr-spacer { flex: 1 1 auto; }
 .nf-cr-message { min-height: 1.4em; margin: 0; color: var(--nf-muted); font: 500 15px 'Barlow', system-ui, sans-serif; }
 .nf-cr-message.nf-cr-error { color: var(--nf-pi); }
+/* narrower: two rows, the range wider */
+@media (max-width: 960px) {
+    .nf-cr-row {
+        grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
+        grid-template-areas: "n dur pow range ramp" "n cad slope tools tools";
+    }
+    .nf-cr-n { grid-area: n; align-self: start; padding-top: 22px; }
+    .nf-cr-dur { grid-area: dur; } .nf-cr-pow { grid-area: pow; } .nf-cr-range { grid-area: range; } .nf-cr-ramp { grid-area: ramp; }
+    .nf-cr-cad { grid-area: cad; } .nf-cr-slope { grid-area: slope; }
+    .nf-cr-tools { grid-area: tools; align-self: end; justify-content: flex-end; flex-wrap: wrap; }
+}
+/* phones: three rows; the range over two columns, the tools beside the slope */
 @media (max-width: 760px) {
     .nf-cr { padding: 16px; }
     .nf-cr-row {
         grid-template-columns: 22px repeat(3, minmax(0, 1fr));
-        grid-template-areas: "n dur pow ramp" "n cad slope tools";
+        grid-template-areas: "n dur pow cad" "n range range ramp" "n slope tools tools";
     }
-    .nf-cr-n { grid-area: n; align-self: start; padding-top: 22px; }
-    .nf-cr-dur { grid-area: dur; } .nf-cr-pow { grid-area: pow; } .nf-cr-ramp { grid-area: ramp; }
-    .nf-cr-cad { grid-area: cad; } .nf-cr-slope { grid-area: slope; }
-    .nf-cr-tools { grid-area: tools; align-self: end; justify-content: flex-end; flex-wrap: wrap; }
     .nf-cr-tool { min-width: 32px; min-height: 32px; }
     .nf-cr-actions .nf-cr-spacer { display: none; }
     .nf-cr-actions .nf-btn { flex: 1 1 auto; }

@@ -2,9 +2,13 @@
 // Create: a workout, interval by interval
 //
 // Each interval has a duration, a power (in watts or in % of FTP: the rider picks), and if
-// wanted a ramp to another power, a cadence, or a slope instead of power. The workout is saved
-// as % of FTP, like every workout in the library, so its watts follow the FTP after a test;
-// the editor shows both, watts and %.
+// wanted a range of power, a ramp to another power, a cadence, or a slope instead of power.
+// The workout is saved as % of FTP, like every workout in the library, so its watts follow the
+// FTP after a test; the editor shows both, watts and %.
+//
+// A range (from–to) is written as PowerRangeLow/PowerRangeHigh, like the plans of timecrunchy:
+// in ERG the target starts at the power (the middle of the range when no power is given) and
+// moves inside the range with the cadence (range-erg.js). A range does not go with a ramp.
 //
 // Save puts it in Workouts (under Yours) through the same path as an uploaded .zwo; Download
 // gives the .zwo. The profile and the total time follow every change. Edit, on one of your
@@ -24,7 +28,8 @@ import { profilePaths } from './ride-flow.js';
 const UNIT_KEY = 'nofun:editor-unit';
 const RAMP_STEP = 10; // seconds, like the ramps read from a .zwo
 const CATEGORIES = ['Recovery', 'Endurance', 'Tempo', 'Sweet spot', 'Threshold', 'VO2 max', 'Anaerobic', 'Sprint', 'Test'];
-const DEFAULT_ROW = { duration: 300, power: 0.6, ramp: null, cadence: null, slope: null };
+const RANGE_NOTE = 'A range lets ERG follow your cadence: 5 rpm over the interval\'s (90 if none) adds 5 W, 5 rpm under takes 5 W off.';
+const DEFAULT_ROW = { duration: 300, power: 0.6, rangeLow: null, rangeHigh: null, ramp: null, cadence: null, slope: null };
 
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const round = (value, digits = 3) => Math.round(value * 10 ** digits) / 10 ** digits;
@@ -78,6 +83,13 @@ function otherUnit(share, unit, ftp) {
     return ftp > 0 ? `${Math.round(share * ftp)} W` : '';
 }
 
+// the same range in the other unit: '48–74% FTP' or '115–186 W'
+function otherRange(low, high, unit, ftp) {
+    if(!Number.isFinite(low) || !Number.isFinite(high)) return '';
+    if(unit === 'w') return `${Math.round(low * 100)}–${Math.round(high * 100)}% FTP`;
+    return ftp > 0 ? `${Math.round(low * ftp)}–${Math.round(high * ftp)} W` : '';
+}
+
 function parseNumber(text, { min, max, integer = false } = {}) {
     const t = String(text ?? '').trim().replace(',', '.');
     if(t === '') return null;
@@ -89,6 +101,18 @@ function parseNumber(text, { min, max, integer = false } = {}) {
 }
 
 // ------------------------------------------------------------------------------- workout
+// a row's range, when both ends are powers and the first is the lower
+function hasRange(row) {
+    return Number.isFinite(row.rangeLow) && Number.isFinite(row.rangeHigh) && row.rangeLow < row.rangeHigh;
+}
+function rangeMiddle(row) {
+    return round((row.rangeLow + row.rangeHigh) / 2);
+}
+// the power an interval starts at: the one given, or the middle of its range
+function startPower(row) {
+    return row.power == null && hasRange(row) ? rangeMiddle(row) : row.power;
+}
+
 // a row -> an interval (Auuki's shape: { duration, steps }); a ramp is steps of RAMP_STEP
 // seconds from the power to the ramp's end, the last step takes what is left
 function rowToInterval(row) {
@@ -101,7 +125,12 @@ function rowToInterval(row) {
     }
     const isRamp = Number.isFinite(row.ramp) && row.ramp !== row.power;
     if(!isRamp) {
-        return { duration: row.duration, steps: [extra({ duration: row.duration, power: row.power })] };
+        const step = { duration: row.duration, power: startPower(row) };
+        if(hasRange(row)) {
+            step.powerrangelow = row.rangeLow;
+            step.powerrangehigh = row.rangeHigh;
+        }
+        return { duration: row.duration, steps: [extra(step)] };
     }
     const count = Math.max(2, Math.floor(row.duration / RAMP_STEP));
     const steps = [];
@@ -117,8 +146,26 @@ function rowErrors(row) {
     const errors = [];
     if(!(row.duration > 0)) errors.push(['duration', 'the duration is minutes, or m:ss like 5:30']);
     if(!Number.isFinite(row.slope)) {
-        if(!Number.isFinite(row.power)) errors.push(['power', 'the power is a number, in watts or in % of FTP']);
+        const low = row.rangeLow ?? null;
+        const high = row.rangeHigh ?? null;
+        const rangeGiven = low !== null || high !== null;
+        // with a range the power can be left empty: it starts in the middle (a range not
+        // finished yet says so below)
+        if(!Number.isFinite(startPower(row)) && !(row.power == null && rangeGiven)) {
+            errors.push(['power', 'the power is a number, in watts or in % of FTP']);
+        }
+        if(Number.isNaN(low)) errors.push(['rangeLow', 'the range\'s start is not a power']);
+        if(Number.isNaN(high)) errors.push(['rangeHigh', 'the range\'s end is not a power']);
+        if(low === null && high !== null) errors.push(['rangeLow', 'a range has two powers, from and to']);
+        if(high === null && low !== null) errors.push(['rangeHigh', 'a range has two powers, from and to']);
+        if(Number.isFinite(low) && Number.isFinite(high) && low >= high) errors.push(['rangeHigh', 'a range goes from a lower power to a higher one']);
+        if(hasRange(row) && Number.isFinite(row.power) && (row.power < row.rangeLow || row.power > row.rangeHigh)) {
+            errors.push(['power', 'the power is outside its range']);
+        }
         if(Number.isNaN(row.ramp)) errors.push(['ramp', 'the ramp\'s end is not a power']);
+        else if(Number.isFinite(row.ramp) && row.ramp !== row.power && rangeGiven) {
+            errors.push(['ramp', 'a ramp has no range: leave one of them empty']);
+        }
     }
     if(Number.isNaN(row.slope)) errors.push(['slope', 'the slope is a % from -20 to 20']);
     if(Number.isNaN(row.cadence)) errors.push(['cadence', 'the cadence is rpm from 30 to 150']);
@@ -159,7 +206,7 @@ function intervalToRow(interval, ftp) {
     const first = steps[0];
     const last = steps[steps.length - 1];
     const share = (p) => (!Number.isFinite(p) ? NaN : p > 9 ? (ftp > 0 ? round(p / ftp) : NaN) : p);
-    const row = { duration: interval.duration, power: NaN, ramp: null, cadence: null, slope: null };
+    const row = { duration: interval.duration, power: NaN, rangeLow: null, rangeHigh: null, ramp: null, cadence: null, slope: null };
     if(first.cadence > 0) row.cadence = Math.round(first.cadence);
     if(Number.isFinite(first.slope) && (first.slope !== 0 || !(first.power > 0))) {
         row.slope = first.slope;
@@ -167,7 +214,18 @@ function intervalToRow(interval, ftp) {
     }
     row.power = share(first.power ?? 0);
     const end = share(last.power);
-    if(steps.length > 1 && Number.isFinite(end) && end !== row.power) row.ramp = end;
+    if(steps.length > 1 && Number.isFinite(end) && end !== row.power) {
+        row.ramp = end;
+        return row;
+    }
+    // a range (PowerRangeLow/High, in shares or watts); the power comes back as saved, also
+    // when it was the middle of the range Create gave to an empty field
+    const low = share(Number(first.powerrangelow));
+    const high = share(Number(first.powerrangehigh));
+    if(Number.isFinite(low) && Number.isFinite(high) && low < high) {
+        row.rangeLow = low;
+        row.rangeHigh = high;
+    }
     return row;
 }
 
@@ -263,7 +321,9 @@ class WorkoutEditor extends HTMLElement {
         const row = this.rows[Number(li.dataset.row)];
         const unit = this.shownUnit();
         if(el.name === 'duration') row.duration = parseDuration(el.value);
-        if(el.name === 'power') row.power = parsePower(el.value, unit, this.ftp) ?? NaN;
+        if(el.name === 'power') row.power = parsePower(el.value, unit, this.ftp);
+        if(el.name === 'rangeLow') row.rangeLow = parsePower(el.value, unit, this.ftp);
+        if(el.name === 'rangeHigh') row.rangeHigh = parsePower(el.value, unit, this.ftp);
         if(el.name === 'ramp') row.ramp = parsePower(el.value, unit, this.ftp);
         if(el.name === 'cadence') row.cadence = parseNumber(el.value, { min: 30, max: 150, integer: true });
         if(el.name === 'slope') row.slope = parseNumber(el.value, { min: -20, max: 20 });
@@ -379,9 +439,9 @@ class WorkoutEditor extends HTMLElement {
         this.innerHTML = `
             <header class="nf-editor-head">${this.editing ? `
                 <h2 class="nf-h1">Edit “${esc(this.editing.name || 'My workout')}”</h2>
-                <p class="nf-muted">Save changes puts the new version in its place in your Workouts; Save as new keeps both.${this.editing.messages ? ' Its text messages are not kept when you save.' : ''}</p>` : `
+                <p class="nf-muted">Save changes puts the new version in its place in your Workouts; Save as new keeps both.${this.editing.messages ? ' Its text messages are not kept when you save.' : ''} ${RANGE_NOTE}</p>` : `
                 <h2 class="nf-h1">Create a workout</h2>
-                <p class="nf-muted">Add its intervals, then Save: it goes to your Workouts, under Yours. To change one you saved: Edit on it, in Workouts. Download gives the .zwo file.</p>`}
+                <p class="nf-muted">Add intervals, then Save: it goes to your Workouts, under Yours; Edit on it there to change it, Download gives the .zwo. ${RANGE_NOTE}</p>`}
             </header>
             <div class="nf-cr">
                 <div class="nf-cr-meta">
@@ -450,6 +510,13 @@ class WorkoutEditor extends HTMLElement {
                 <label class="nf-cr-f nf-cr-pow"><span>Power <b>${u}</b></span>
                     <input name="power" type="text" inputmode="decimal" autocomplete="off" value="${esc(formatPower(row.power, unit, this.ftp))}" aria-label="Interval ${i + 1}, power in ${unit === 'w' ? 'watts' : '% of FTP'}">
                     <small data-hint="power"></small></label>
+                <div class="nf-cr-f nf-cr-range" role="group" aria-label="Interval ${i + 1}, range of power, optional"><span>Range <b>${u}</b></span>
+                    <span class="nf-cr-pair">
+                        <input name="rangeLow" type="text" inputmode="decimal" autocomplete="off" placeholder="–" value="${esc(formatPower(row.rangeLow, unit, this.ftp))}" aria-label="Interval ${i + 1}, range from, optional">
+                        <span aria-hidden="true">–</span>
+                        <input name="rangeHigh" type="text" inputmode="decimal" autocomplete="off" placeholder="–" value="${esc(formatPower(row.rangeHigh, unit, this.ftp))}" aria-label="Interval ${i + 1}, range to, optional">
+                    </span>
+                    <small data-hint="range"></small></div>
                 <label class="nf-cr-f nf-cr-ramp"><span>Ramp to <b>${u}</b></span>
                     <input name="ramp" type="text" inputmode="decimal" autocomplete="off" placeholder="–" value="${esc(formatPower(row.ramp, unit, this.ftp))}" aria-label="Interval ${i + 1}, ramp to, optional">
                     <small data-hint="ramp"></small></label>
@@ -480,7 +547,13 @@ class WorkoutEditor extends HTMLElement {
             // a field just emptied while typing is not an error yet: Save says what is missing
             input.setAttribute('aria-invalid', String(bad.has(input.name) && !empty));
         }
-        li.querySelector('[data-hint="power"]').textContent = slope ? 'not used: slope' : otherUnit(row.power, unit, this.ftp);
+        // no power typed, a range: it starts in the middle, shown as the field's placeholder
+        const middle = row.power == null && hasRange(row) ? rangeMiddle(row) : null;
+        li.querySelector('[name="power"]').placeholder = middle === null ? '' : formatPower(middle, unit, this.ftp);
+        li.querySelector('[data-hint="power"]').textContent = slope ? 'not used: slope' :
+            middle === null ? otherUnit(row.power, unit, this.ftp) : `middle · ${otherUnit(middle, unit, this.ftp) || 'of the range'}`;
+        li.querySelector('[data-hint="range"]').textContent = slope ? (row.rangeLow != null || row.rangeHigh != null ? 'not used: slope' : '') :
+            hasRange(row) ? otherRange(row.rangeLow, row.rangeHigh, unit, this.ftp) : '';
         li.querySelector('[data-hint="ramp"]').textContent = slope ? '' : otherUnit(row.ramp, unit, this.ftp);
         li.classList.toggle('nf-cr-sloped', slope);
     }
@@ -506,7 +579,7 @@ class WorkoutEditor extends HTMLElement {
 customElements.define('workout-editor', WorkoutEditor);
 
 export {
-    WorkoutEditor, parseDuration, formatDuration, parsePower, formatPower, otherUnit,
-    parseNumber, rowToInterval, rowErrors, buildWorkout, toZwo,
+    WorkoutEditor, parseDuration, formatDuration, parsePower, formatPower, otherUnit, otherRange,
+    parseNumber, hasRange, startPower, rowToInterval, rowErrors, buildWorkout, toZwo,
     isEditable, intervalToRow, workoutToEditable,
 };

@@ -437,6 +437,14 @@ def main():
             message = page.inner_text(f'{ed} [data-v="message"]')
             assert message.startswith('Interval 2:'), f'a wrong power was saved: {message}'
             page.fill(f'{ed} [data-row="1"] [name="power"]', '150')
+            # a range of power: both ends, the power inside it
+            page.fill(f'{ed} [data-row="1"] [name="rangeLow"]', '120')
+            click(page, f'{ed} [data-action="save"]')
+            message = page.inner_text(f'{ed} [data-v="message"]')
+            assert message == 'Interval 2: a range has two powers, from and to.', f'half a range was saved: {message}'
+            page.fill(f'{ed} [data-row="1"] [name="rangeHigh"]', '180')
+            hint = page.inner_text(f'{ed} [data-row="1"] [data-hint="range"]')
+            assert hint == '48–72% FTP', hint
             click(page, f'{ed} [data-action="save"]')
             page.wait_for_timeout(800)
             assert 'active' in (page.get_attribute('#view--workouts-workouts', 'class') or ''), 'Save did not go back to Workouts'
@@ -452,6 +460,8 @@ def main():
             assert page.inner_text(f'{ed} .nf-editor-head h2') == 'Edit “E2E created”', page.inner_text(f'{ed} .nf-editor-head h2')
             powers = page.evaluate(f"[...document.querySelectorAll('{ed} [name=power]')].map(e => e.value)")
             assert powers == ['200', '150'], f'the saved intervals did not come back: {powers}'
+            ranges = page.evaluate(f"[...document.querySelectorAll('{ed} [name=rangeLow], {ed} [name=rangeHigh]')].map(e => e.value)")
+            assert ranges == ['', '', '120', '180'], f'the range did not come back: {ranges}'
             page.fill(f'{ed} [name="name"]', 'E2E edited')
             page.fill(f'{ed} [data-row="1"] [name="power"]', '160')
             click(page, f'{ed} [data-action="save"]')
