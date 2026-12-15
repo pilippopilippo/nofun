@@ -1,7 +1,14 @@
 /**
  * @jest-environment jsdom
  */
-import { summary } from '../src/ride-keep.js';
+import { summary, saveDue } from '../src/ride-keep.js';
+
+describe('ride keep: when a ride is saved', () => {
+    test('at its first second, then every 5 s', () => {
+        const due = [...Array(16).keys()].filter(saveDue);
+        expect(due).toEqual([1, 5, 10, 15]);
+    });
+});
 
 describe('ride keep: where an unfinished ride was left', () => {
     const workout = { meta: { name: 'Keep me' }, intervals: [{ duration: 10 }, { duration: 20 }, { duration: 600 }] };
